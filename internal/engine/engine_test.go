@@ -60,8 +60,9 @@ type harness struct {
 	postFn func(github.ReviewPost) (github.PostResult, error)
 	onGH   bool // what HasReview reports
 
-	ci        map[int]string // PR number → CI state reported by GetPR (default SUCCESS)
-	approvals []string       // bodies passed to Approve
+	ci        map[int]string              // PR number → CI state reported by GetPR (default SUCCESS)
+	threads   map[int][]github.OpenThread // PR number → open threads GetPR reports (authors known)
+	approvals []string                    // bodies passed to Approve
 	approveFn func() error
 	getPRErr  error
 	hasRevErr error
@@ -96,7 +97,7 @@ func newHarness(t *testing.T, mutate func(*config.Config)) *harness {
 	if mutate != nil {
 		mutate(&cfg)
 	}
-	h := &harness{t: t, st: st, log: &lockedBuffer{}, heads: map[int]string{}, ci: map[int]string{}, labels: map[int][]string{}, getPRCalls: map[int]int{}, rev: &fakeReviewer{res: agent.ReviewResult{
+	h := &harness{t: t, st: st, log: &lockedBuffer{}, heads: map[int]string{}, ci: map[int]string{}, threads: map[int][]github.OpenThread{}, labels: map[int][]string{}, getPRCalls: map[int]int{}, rev: &fakeReviewer{res: agent.ReviewResult{
 		Verdict: agent.RequestChanges, Summary: "Needs a nil check.", CostUSD: 0.4,
 		Comments: []agent.InlineComment{{Path: "a.go", Line: 3, Body: "nil deref", Severity: "blocking"}},
 	}}}
@@ -120,7 +121,8 @@ func newHarness(t *testing.T, mutate func(*config.Config)) *harness {
 			if !ok {
 				ci = "SUCCESS"
 			}
-			return github.PRDetail{PR: github.PR{Repo: repo, Number: n, State: "OPEN", Title: "T", BaseRef: "main", HeadSHA: h.heads[n], CIState: ci, Additions: 10, Labels: append([]string(nil), h.labels[n]...)}, Files: []string{"a.go"}}, nil
+			return github.PRDetail{PR: github.PR{Repo: repo, Number: n, State: "OPEN", Title: "T", BaseRef: "main", HeadSHA: h.heads[n], CIState: ci, Additions: 10, Labels: append([]string(nil), h.labels[n]...),
+				OpenThreads: append([]github.OpenThread(nil), h.threads[n]...), ThreadAuthorsKnown: true}, Files: []string{"a.go"}}, nil
 		},
 		AddLabel: func(_ context.Context, repo string, n int, label string) error {
 			h.mu.Lock()

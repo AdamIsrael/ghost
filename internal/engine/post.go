@@ -95,7 +95,7 @@ func (e *Engine) post(ctx context.Context, r *store.Review) error {
 		p.Event = "REQUEST_CHANGES"
 	}
 	for _, c := range comments {
-		label := "**Nit:** "
+		label := github.NitPrefix
 		if c.Severity == "blocking" {
 			label = "**Blocking:** "
 		}

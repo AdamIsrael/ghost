@@ -269,6 +269,10 @@ func TestCommentsOutsideDiffAreListedInBody(t *testing.T) {
 	if len(p.Comments) != 1 || p.Comments[0].Line != 3 || len(p.Unattached) != 1 || p.Unattached[0].Line != 50 {
 		t.Fatalf("inline %+v unattached %+v", p.Comments, p.Unattached)
 	}
+	// Ghost's nit threads are recognised by this label (see OwnNit).
+	if got := p.Comments[0].Body; got != github.NitPrefix+"in the diff" {
+		t.Errorf("nit body = %q", got)
+	}
 	evs := h.e.PRState("o/r", 1).Audit
 	if msg := evs[len(evs)-1].Message; !strings.Contains(msg, "1 inline comments") || !strings.Contains(msg, "1 outside the diff") {
 		t.Errorf("posted audit = %q", msg)

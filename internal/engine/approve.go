@@ -148,6 +148,12 @@ func (e *Engine) recheckApprovals(ctx context.Context, res poller.Result) {
 		}
 		for _, pr := range res.PRs {
 			if pr.Repo == r.Repo && pr.Number == r.Number {
+				if len(pr.OpenThreads) > 0 && !pr.ThreadAuthorsKnown {
+					// The poll can't tell Ghost's own nit threads apart;
+					// read the PR, which can.
+					e.evaluateApproval(ctx, r, nil)
+					continue
+				}
 				pr := pr
 				e.evaluateApproval(ctx, r, &pr)
 			}

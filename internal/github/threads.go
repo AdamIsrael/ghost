@@ -7,8 +7,9 @@ import (
 	"strings"
 )
 
-// nitPrefix starts the body of a nit comment Ghost posted.
-const nitPrefix = "**Nit:** "
+// NitPrefix starts the body of a nit comment Ghost posts. Ghost writes it
+// and recognises its own nit threads by it, so both must use this constant.
+const NitPrefix = "**Nit:** "
 
 // OpenThread is an unresolved review thread on a PR. OwnNit is set when the
 // viewer started it with a nit comment (which doesn't block approval).

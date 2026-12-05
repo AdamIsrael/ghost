@@ -51,7 +51,7 @@
         ]
       },
       "reviewThreads": {
-        "totalCount": 1,
+        "totalCount": 2,
         "nodes": [
           {
             "id": "T1",
@@ -61,6 +61,18 @@
                 {
                   "viewerDidAuthor": false,
                   "body": "hm"
+                }
+              ]
+            }
+          },
+          {
+            "id": "T2",
+            "isResolved": false,
+            "comments": {
+              "nodes": [
+                {
+                  "viewerDidAuthor": true,
+                  "body": "**Nit:** rename"
                 }
               ]
             }
