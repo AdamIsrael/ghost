@@ -34,6 +34,11 @@ type fakeEngine struct {
 	byHandErr error
 
 	snapCalls, stateCalls int
+	postEvents            []string // event passed to each PostPending
+	postOut               string   // outcome PostPending returns
+	blockers              []string // what ApprovalBlockers reports
+	postIDs, blockerIDs   []int64  // review ids passed to PostPending / ApprovalBlockers
+	blockersErr           error
 }
 
 func (f *fakeEngine) Approve(_ context.Context, repo string, n int) error {
@@ -52,9 +57,16 @@ func (f *fakeEngine) PRState(string, int) engine.PRState { f.stateCalls++; retur
 func (f *fakeEngine) Rereview(pr github.PR) error        { f.rereview = append(f.rereview, pr); return nil }
 func (f *fakeEngine) TogglePause() bool                  { f.paused = !f.paused; return f.paused }
 func (f *fakeEngine) Changes() <-chan struct{}           { return f.changes }
-func (f *fakeEngine) PostPending(_ context.Context, repo string, n int) error {
+func (f *fakeEngine) ApprovalBlockers(_ context.Context, _ string, _ int, reviewID int64) ([]string, error) {
+	f.blockerIDs = append(f.blockerIDs, reviewID)
+	return f.blockers, f.blockersErr
+}
+
+func (f *fakeEngine) PostPending(_ context.Context, repo string, n int, reviewID int64, event string) (string, error) {
 	f.posted = append(f.posted, repo)
-	return f.postErr
+	f.postIDs = append(f.postIDs, reviewID)
+	f.postEvents = append(f.postEvents, event)
+	return f.postOut, f.postErr
 }
 
 func withEngine(t *testing.T, fe *fakeEngine) tea.Model {

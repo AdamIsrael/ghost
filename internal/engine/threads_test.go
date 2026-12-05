@@ -157,7 +157,7 @@ func TestReviewStoresThreadRatings(t *testing.T) {
 
 	st := h.e.PRState("o/r", 1)
 	note := "Changes requested because 1 open thread is still unresolved: parser.go:42."
-	if st.Latest.Verdict != "request_changes" || !strings.HasSuffix(st.Latest.Summary, note) || !strings.HasPrefix(st.Latest.Summary, "Looks good.") {
+	if st.Latest.Verdict != "request_changes" || st.Latest.Summary != "Looks good." || st.Latest.VerdictNote != note {
 		t.Errorf("latest = %+v", st.Latest)
 	}
 	var stored []ThreadRating

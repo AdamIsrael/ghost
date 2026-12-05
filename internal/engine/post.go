@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/AdamIsrael/ghost/internal/agent"
@@ -15,55 +16,108 @@ import (
 )
 
 // PostPending posts a PR's finished review (state ready), or retries one
-// whose earlier post may not have reached GitHub (state post-unknown).
-func (e *Engine) PostPending(ctx context.Context, repo string, number int) error {
+// whose earlier post may not have reached GitHub (state post-unknown). event
+// is the review type the user picked (a github.Event* constant), or "" for
+// the one the agent's verdict gives. A retry always uses the type of the
+// first attempt, which may already be on GitHub. reviewID, when not 0, is
+// the review the user read: a newer one is refused rather than posted in
+// its place. It returns the outcome line it audited.
+func (e *Engine) PostPending(ctx context.Context, repo string, number int, reviewID int64, event string) (string, error) {
+	switch event {
+	case "", github.EventComment, github.EventRequestChanges, github.EventApprove:
+	default:
+		return "", fmt.Errorf("unknown review type %q", event)
+	}
 	ctx, done, err := e.op(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer done()
 	r, err := e.d.Store.LatestReview(repo, number)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if r == nil || (r.State != store.Ready && r.State != store.PostUnknown) {
-		return errors.New("no review is waiting to be posted")
+		return "", errors.New("no review is waiting to be posted")
 	}
-	return e.post(ctx, r)
+	if reviewID != 0 && r.ID != reviewID {
+		return "", errNewerReview
+	}
+	return e.post(ctx, r, event)
 }
+
+// eventFor is the review type an agent's verdict posts as when the user
+// doesn't pick one: an approval is never sent this way, only as a comment.
+func eventFor(verdict string) string {
+	if verdict == string(agent.RequestChanges) {
+		return github.EventRequestChanges
+	}
+	return github.EventComment
+}
+
+// errNewerReview: the review the user chose for isn't the latest any more.
+var errNewerReview = errors.New("a newer review is ready; press P again")
 
 func marker(id int64) string { return fmt.Sprintf("<!-- ghost-review-id:%d -->", id) }
 
-// post publishes r. It first claims the review (ready/post-unknown → posting)
-// so concurrent callers can't post it twice. A definite 4xx rejection returns
-// it to ready; any other failure leaves it post-unknown, and the next attempt
-// checks GitHub for its marker before posting again.
-func (e *Engine) post(ctx context.Context, r *store.Review) error {
+const (
+	approvedWhenPosting      = "approved by you when posting"
+	approvedWhenPostingFound = "approved by you when posting (found on GitHub from the earlier attempt)"
+	ownPRApproveRefused      = "posted as a comment: GitHub refused the approval (it doesn't allow approving your own pull request)"
+)
+
+// afterPosted runs once r is on GitHub: thread replies, then the approval.
+// A review posted as an approval is the user's approval, so auto-approve's
+// rules don't run for it; any other review goes to them as before.
+func (e *Engine) afterPosted(ctx context.Context, r *store.Review, approved bool, note string) {
+	e.postReplies(ctx, r)
+	if approved {
+		e.setApproval(r, r.Approval, store.ApprovalApproved, note)
+		return
+	}
+	e.evaluateApproval(ctx, r, nil)
+}
+
+// post publishes r as event ("" = from the verdict). It first claims the
+// review (ready/post-unknown → posting) so concurrent callers can't post it
+// twice. A definite 4xx rejection returns it to ready; any other failure
+// leaves it post-unknown, and the next attempt checks GitHub for its marker
+// before posting again, with the type the first attempt used.
+func (e *Engine) post(ctx context.Context, r *store.Review, event string) (string, error) {
 	from := r.State
 	ok, err := e.d.Store.TransitionState(r.ID, from, store.Posting)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !ok {
-		return errors.New("this review is already being posted")
+		return "", errors.New("this review is already being posted")
 	}
 	r.State = store.Posting
+	switch {
+	case from == store.PostUnknown && r.PostEvent != "":
+		event = r.PostEvent
+	case event == "":
+		event = eventFor(r.Verdict)
+	}
+	r.PostEvent = event
+	e.save(r)
 	e.notify()
+	approve := event == github.EventApprove
 
 	if from == store.PostUnknown && e.d.HasReview != nil {
 		found, err := e.d.HasReview(ctx, r.Repo, r.Number, marker(r.ID))
 		if err != nil {
 			r.State = store.PostUnknown
 			e.save(r)
-			return err
+			return "", err
 		}
 		if found {
 			r.State = store.Posted
 			e.save(r)
-			e.audit(r.PRID, r.ID, "posted", "found on GitHub from the earlier attempt; not posted again")
-			e.postReplies(ctx, r)
-			e.evaluateApproval(ctx, r, nil)
-			return nil
+			msg := "found on GitHub from the earlier attempt; not posted again"
+			e.audit(r.PRID, r.ID, "posted", msg)
+			e.afterPosted(ctx, r, approve, approvedWhenPostingFound)
+			return msg, nil
 		}
 	}
 
@@ -71,29 +125,29 @@ func (e *Engine) post(ctx context.Context, r *store.Review) error {
 	if err := json.Unmarshal([]byte(r.Comments), &comments); err != nil {
 		r.State = from
 		e.save(r)
-		return err
+		return "", err
 	}
 	// Re-check: the stored text is what gets posted.
-	if found := secrets.Scan(reviewText(r.Summary, comments)); len(found) > 0 {
+	if found := secrets.Scan(reviewText(r.Summary+"\n"+r.VerdictNote, comments)); len(found) > 0 {
 		r.State, r.Error = store.Blocked, "possible secret in review: "+secrets.Kinds(found)
 		e.save(r)
 		e.audit(r.PRID, r.ID, "blocked", r.Error+"; it will not be posted")
-		return errors.New(r.Error)
+		return "", errors.New(r.Error)
 	}
 	footer, err := e.message(e.cfg.ReviewFooter, r)
 	if err != nil {
 		r.State = from
 		e.save(r)
-		return fmt.Errorf("review_footer: %w", err)
+		return "", fmt.Errorf("review_footer: %w", err)
 	}
 	body := r.Summary
+	if event == github.EventRequestChanges && r.VerdictNote != "" {
+		body = strings.TrimRight(body, "\n") + "\n\n" + r.VerdictNote
+	}
 	if footer != "" {
 		body += "\n\n" + footer
 	}
-	p := github.ReviewPost{CommitID: r.HeadSHA, Event: "COMMENT", Body: body + "\n" + marker(r.ID)}
-	if r.Verdict == string(agent.RequestChanges) {
-		p.Event = "REQUEST_CHANGES"
-	}
+	p := github.ReviewPost{CommitID: r.HeadSHA, Event: event, Body: body + "\n" + marker(r.ID)}
 	for _, c := range comments {
 		label := github.NitPrefix
 		if c.Severity == "blocking" {
@@ -117,15 +171,15 @@ func (e *Engine) post(ctx context.Context, r *store.Review) error {
 			e.save(r)
 			e.audit(r.PRID, r.ID, "post failed", err.Error()+"; it may have reached GitHub, so P checks before posting again")
 		}
-		return err
+		return "", err
 	}
 	r.State = store.Posted
 	e.save(r)
 	if found {
-		e.audit(r.PRID, r.ID, "posted", "found on GitHub after a failed response; not posted again")
-		e.postReplies(ctx, r)
-		e.evaluateApproval(ctx, r, nil)
-		return nil
+		msg := "found on GitHub after a failed response; not posted again"
+		e.audit(r.PRID, r.ID, "posted", msg)
+		e.afterPosted(ctx, r, approve, approvedWhenPostingFound)
+		return msg, nil
 	}
 	msg := fmt.Sprintf("%s with %d inline comments", p.Event, len(p.Comments))
 	if n := len(p.Unattached); n > 0 {
@@ -140,12 +194,15 @@ func (e *Engine) post(ctx context.Context, r *store.Review) error {
 		}
 	}
 	if res.Downgraded {
-		msg += "; posted as a comment (GitHub rejected the review event)"
+		if approve {
+			msg += "; " + ownPRApproveRefused
+		} else {
+			msg += "; posted as a comment (GitHub rejected the review event)"
+		}
 	}
 	e.audit(r.PRID, r.ID, "posted", msg)
-	e.postReplies(ctx, r)
-	e.evaluateApproval(ctx, r, nil)
-	return nil
+	e.afterPosted(ctx, r, approve && !res.Downgraded, approvedWhenPosting)
+	return msg, nil
 }
 
 // Rereview queues a fresh review of pr's head, using the PR's last agent (or

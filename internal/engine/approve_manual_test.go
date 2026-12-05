@@ -179,7 +179,7 @@ func TestPostAndApproveRefreshLists(t *testing.T) {
 		t.Fatalf("after approving: %d refreshes, want 2", n)
 	}
 	// Nothing to post: no refresh.
-	h.e.PostPending(context.Background(), "o/r", 1)
+	h.postPending(1)
 	if n := h.refreshCount(); n != 2 {
 		t.Errorf("after a refused post: %d refreshes, want 2", n)
 	}

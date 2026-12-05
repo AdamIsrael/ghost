@@ -30,6 +30,13 @@ type ReviewComment struct {
 	Body string `json:"body"`
 }
 
+// Review events GitHub accepts when a review is posted.
+const (
+	EventComment        = "COMMENT"
+	EventRequestChanges = "REQUEST_CHANGES"
+	EventApprove        = "APPROVE"
+)
+
 type ReviewPost struct {
 	CommitID string          `json:"commit_id"`
 	Event    string          `json:"event"` // COMMENT, REQUEST_CHANGES or APPROVE
@@ -65,8 +72,8 @@ func (c *Client) PostReview(ctx context.Context, repo string, number int, p Revi
 	}
 	var res PostResult
 	err := c.post(ctx, path, p)
-	if ownPR(err) && p.Event != "COMMENT" {
-		p.Event = "COMMENT"
+	if ownPR(err) && p.Event != EventComment {
+		p.Event = EventComment
 		res.Downgraded = true
 		err = c.post(ctx, path, p)
 	}
@@ -81,8 +88,8 @@ func (c *Client) PostReview(ctx context.Context, repo string, number int, p Revi
 		res.Folded = true
 		err = c.post(ctx, path, p)
 	}
-	if unprocessable(err) && p.Event != "COMMENT" {
-		p.Event = "COMMENT"
+	if unprocessable(err) && p.Event != EventComment {
+		p.Event = EventComment
 		res.Downgraded = true
 		err = c.post(ctx, path, p)
 	}
@@ -214,7 +221,7 @@ func IsClientError(err error) bool {
 // approval simply failed.
 func (c *Client) Approve(ctx context.Context, repo string, number int, commitID, body string) error {
 	path := fmt.Sprintf("repos/%s/pulls/%d/reviews", repo, number)
-	err := c.post(ctx, path, ReviewPost{CommitID: commitID, Event: "APPROVE", Body: body})
+	err := c.post(ctx, path, ReviewPost{CommitID: commitID, Event: EventApprove, Body: body})
 	if ownPR(err) {
 		return fmt.Errorf("approve: GitHub does not allow approving your own pull request: %w", err)
 	}
