@@ -254,3 +254,37 @@ func TestNewCommitsSinceMyReview(t *testing.T) {
 		}
 	}
 }
+
+func TestThreadLines(t *testing.T) {
+	ts := []engine.ThreadRating{
+		{ID: "a", Path: "parser.go", Line: 42, Severity: "blocking", Status: "still_there", Replied: true},
+		{ID: "b", Path: "api.go", Line: 10, Severity: "blocking", Status: "looks_fixed", Replied: true},
+		{ID: "c", Path: "db.go", Line: 7, Severity: "nit", Status: "not_an_issue", Reason: "retry already bounded"},
+	}
+	open := []github.OpenThread{{ID: "a"}, {ID: "b"}, {ID: "c"}}
+	// a is resolved since: it still shows, without the hold marker.
+	got := strings.Join(lines(strings.Join(testStyles.threadLines(ts, open[1:]), "\n")), "\n")
+	want := "Open threads (3)\n" +
+		"  ✓ parser.go:42  blocking  still there  (replied)\n" +
+		"  ✓ api.go:10     blocking  looks fixed  (replied) ← holds auto-approve\n" +
+		"  ✗ db.go:7       nit       disagree: retry already bounded"
+	if got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	if l := testStyles.threadLines(nil, open); l != nil {
+		t.Errorf("empty ratings gave %v", l)
+	}
+	pr := samplePR(1, "t")
+	if out := ansi.Strip(renderDetailNow(testStyles, &pr, engine.PRState{}, 80, 30)); strings.Contains(out, "Open threads") {
+		t.Error("detail without threads shows Open threads")
+	}
+	pr.OpenThreads = open
+	out := ansi.Strip(testStyles.renderDetail(&pr, engine.PRState{Threads: ts}, nil, true, "", testNow, 80, 40))
+	if !strings.Contains(out, "Open threads (3)") || !strings.Contains(out, "parser.go:42") {
+		t.Errorf("detail missing threads:\n%s", out)
+	}
+	ts[2].Reason = "bad\x1b[31m\nline"
+	if l := testStyles.threadLines(ts, open); len(l) != 4 || strings.ContainsAny(ansi.Strip(strings.Join(l, "")), "\x1b") {
+		t.Errorf("untrusted reason not flattened: %q", l)
+	}
+}
