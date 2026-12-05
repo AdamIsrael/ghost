@@ -57,7 +57,10 @@ type PRState struct {
 	Latest   *store.Review
 	Comments []agent.InlineComment // Latest's comments, decoded
 	Threads  []ThreadRating        // Latest's thread ratings, decoded
-	Waiting  string                // why Latest, if queued, hasn't started; "" = it starts as soon as a worker takes it
+	// ThreadsHold is whether a blocking open thread holds auto-approve:
+	// auto-approve is on with no_blocking_comments set.
+	ThreadsHold bool
+	Waiting     string // why Latest, if queued, hasn't started; "" = it starts as soon as a worker takes it
 }
 
 // tick re-checks the queue (budget may have reset at midnight).
@@ -546,7 +549,7 @@ func (e *Engine) Snapshot() Snapshot {
 
 // PRState returns a PR's recent audit trail and latest review.
 func (e *Engine) PRState(repo string, number int) PRState {
-	var st PRState
+	st := PRState{ThreadsHold: e.cfg.AutoApprove.Enabled && e.cfg.AutoApprove.NoBlockingComments}
 	st.Audit, _ = e.d.Store.Audit(repo, number, 20)
 	st.Latest, _ = e.d.Store.LatestReview(repo, number)
 	if st.Latest != nil {

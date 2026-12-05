@@ -101,6 +101,15 @@ func rateThreads(ts []github.ReviewThread, got []agent.ThreadVerdict) ([]ThreadR
 	return rs, nil
 }
 
+// Where names the thread's place: path:line, or the path alone for a
+// file-level thread, which has no line.
+func (t ThreadRating) Where() string {
+	if t.Line == 0 {
+		return t.Path
+	}
+	return fmt.Sprintf("%s:%d", t.Path, t.Line)
+}
+
 // enforceVerdict requests changes when a blocking thread is still there,
 // whatever the agent said. The note explains the change; "" if unchanged.
 func enforceVerdict(verdict string, rs []ThreadRating) (string, string) {
@@ -110,7 +119,7 @@ func enforceVerdict(verdict string, rs []ThreadRating) (string, string) {
 	var where []string
 	for _, r := range rs {
 		if r.Severity == "blocking" && r.Status == agent.StillThere {
-			where = append(where, fmt.Sprintf("%s:%d", r.Path, r.Line))
+			where = append(where, r.Where())
 		}
 	}
 	switch len(where) {
@@ -190,7 +199,7 @@ func (e *Engine) postReplies(ctx context.Context, r *store.Review) {
 		if marked {
 			continue
 		}
-		where := fmt.Sprintf("%s:%d", t.Path, t.Line)
+		where := t.Where()
 		if lt.CommentsTruncated {
 			// Ghost's earlier reply may be among the comments not fetched.
 			e.audit(r.PRID, r.ID, "reply skipped", "thread on "+where+" has more comments than Ghost reads, so an earlier reply can't be ruled out")

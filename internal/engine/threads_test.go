@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/AdamIsrael/ghost/internal/agent"
+	"github.com/AdamIsrael/ghost/internal/config"
 	"github.com/AdamIsrael/ghost/internal/github"
 	"github.com/AdamIsrael/ghost/internal/store"
 )
@@ -131,6 +132,7 @@ func TestEnforceVerdict(t *testing.T) {
 		{"nit still there", "approve", []ThreadRating{{Path: "x.go", Line: 1, Severity: "nit", Status: agent.StillThere}}, "approve", ""},
 		{"already request changes", "request_changes", []ThreadRating{a}, "request_changes", ""},
 		{"no threads", "approve", nil, "approve", ""},
+		{"file-level thread", "approve", []ThreadRating{{Path: "README.md", Severity: "blocking", Status: agent.StillThere}}, "request_changes", "Changes requested because 1 open thread is still unresolved: README.md."},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -254,5 +256,30 @@ func TestDecidePassesRatings(t *testing.T) {
 	r.Threads = "not json"
 	if dec := h.e.decide(r, pr); dec.Eligible || !strings.Contains(dec.Summary(), "unreadable") {
 		t.Errorf("unreadable threads must fail closed: %+v", dec)
+	}
+}
+
+// The panel marks threads that hold auto-approve only when the hold is on:
+// auto-approve enabled and no_blocking_comments set.
+func TestPRStateThreadsHold(t *testing.T) {
+	cases := []struct {
+		name            string
+		enabled, noBlck bool
+		want            bool
+	}{
+		{"on", true, true, true},
+		{"auto-approve off", false, true, false},
+		{"no_blocking_comments off", true, false, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(t, func(cfg *config.Config) {
+				cfg.AutoApprove.Enabled = c.enabled
+				cfg.AutoApprove.NoBlockingComments = c.noBlck
+			})
+			if got := h.e.PRState("o/r", 1).ThreadsHold; got != c.want {
+				t.Errorf("ThreadsHold = %v, want %v", got, c.want)
+			}
+		})
 	}
 }
