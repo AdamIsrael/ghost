@@ -76,6 +76,7 @@ type harness struct {
 	getPRBlock    chan struct{} // if set, GetPR waits for it to close
 	diff          string        // diff.patch the review sees; "" = unreadable
 	diffPath      string        // where the last checkout wrote it
+	ctxDir        string        // the last checkout's context directory
 	hasRevCalls   int
 	log           *lockedBuffer // what the engine logged
 	refreshes     int           // Refresh calls
@@ -148,9 +149,10 @@ func newHarness(t *testing.T, mutate func(*config.Config)) *harness {
 			return nil
 		},
 		Checkout: func(_ context.Context, repo string, n int, base, sha string) (workspace.Workspace, func(), error) {
-			ws := workspace.Workspace{Dir: "/wt", ContextDir: "/ctx", DiffPath: "/ctx/diff.patch", CommitsPath: "/ctx/commits.txt"}
+			ws := workspace.Workspace{Dir: "/wt", ContextDir: t.TempDir(), DiffPath: "/ctx/diff.patch", CommitsPath: "/ctx/commits.txt"}
 			h.mu.Lock()
 			diff := h.diff
+			h.ctxDir = ws.ContextDir
 			h.mu.Unlock()
 			if diff != "" { // otherwise the diff is unreadable, as if it vanished
 				ws.DiffPath = filepath.Join(t.TempDir(), "diff.patch")
@@ -288,7 +290,7 @@ func TestPollQueuesAndReviewsToReady(t *testing.T) {
 		t.Errorf("latest = %+v comments %+v", st.Latest, st.Comments)
 	}
 	req := h.rev.calls[0]
-	if req.Dir != "/wt" || req.ContextDir != "/ctx" || req.MaxCostUSD != 1.5 || !strings.HasPrefix(req.Prompt, "Review o/r#1") || !strings.Contains(req.Prompt, "/ctx/diff.patch") {
+	if req.Dir != "/wt" || req.ContextDir != h.lastCtxDir() || req.MaxCostUSD != 1.5 || !strings.HasPrefix(req.Prompt, "Review o/r#1") || !strings.Contains(req.Prompt, "/ctx/diff.patch") {
 		t.Errorf("request = %+v", req)
 	}
 	if h.postCount() != 0 {
@@ -616,5 +618,7 @@ func (h *harness) postAt(i int) github.ReviewPost {
 	defer h.mu.Unlock()
 	return h.posts[i]
 }
+
+func (h *harness) lastCtxDir() string { h.mu.Lock(); defer h.mu.Unlock(); return h.ctxDir }
 
 func (h *harness) hasRevCallCount() int { h.mu.Lock(); defer h.mu.Unlock(); return h.hasRevCalls }

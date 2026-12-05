@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 
 	"github.com/AdamIsrael/ghost/internal/agent"
 	"github.com/AdamIsrael/ghost/internal/config"
@@ -87,8 +88,17 @@ func runReview(cfgPath, dbPath string, args []string, stdout, stderr io.Writer, 
 		return 1
 	}
 	if *showPrompt {
-		fmt.Fprintln(stdout, textsafe.Clean(agent.BuildPrompt(rendered, "<context>/diff.patch", "<context>/commits.txt", "")))
+		fmt.Fprintln(stdout, textsafe.Clean(agent.BuildPrompt(rendered, "<context>/diff.patch", "<context>/commits.txt", "<context>/threads.txt")))
 		return 0
+	}
+
+	var threads []github.ReviewThread
+	var truncated bool
+	if d.getThreads != nil {
+		if threads, truncated, err = d.getThreads(ctx, repo, number); err != nil {
+			fmt.Fprintln(stderr, "ghost:", textsafe.Line(err.Error()))
+			return 1
+		}
 	}
 
 	reviewer, err := d.newReviewer(name, agentCfg)
@@ -103,11 +113,16 @@ func runReview(cfgPath, dbPath string, args []string, stdout, stderr io.Writer, 
 		fmt.Fprintln(stderr, "ghost:", err)
 		return 1
 	}
+	threadsPath := filepath.Join(ws.ContextDir, "threads.txt")
+	if err := engine.WriteThreads(threadsPath, threads, truncated); err != nil {
+		fmt.Fprintln(stderr, "ghost: writing review threads:", err)
+		return 1
+	}
 	fmt.Fprintf(stderr, "Running %s (cap $%.2f)…\n", name, cfg.MaxCostPerReviewUSD)
 	res, err := reviewer.Review(ctx, agent.ReviewRequest{
 		Dir:        ws.Dir,
 		ContextDir: ws.ContextDir,
-		Prompt:     agent.BuildPrompt(rendered, ws.DiffPath, ws.CommitsPath, ""),
+		Prompt:     agent.BuildPrompt(rendered, ws.DiffPath, ws.CommitsPath, threadsPath),
 		MaxCostUSD: cfg.MaxCostPerReviewUSD,
 	})
 	if err != nil {

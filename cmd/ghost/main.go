@@ -38,6 +38,7 @@ type deps struct {
 	runTUI      func(tea.Model) error
 	openURL     func(string) error
 	getPR       func(ctx context.Context, repo string, number int) (github.PRDetail, error)
+	getThreads  func(ctx context.Context, repo string, number int) ([]github.ReviewThread, bool, error)
 	checkout    func(ctx context.Context, repo string, number int, baseRef, headSHA string) (workspace.Workspace, func(), error)
 	newReviewer func(name string, a config.Agent) (agent.Reviewer, error)
 	postReview  func(ctx context.Context, repo string, number int, p github.ReviewPost) (github.PostResult, error)
@@ -62,6 +63,13 @@ func defaultDeps() deps {
 				return github.PRDetail{}, err
 			}
 			return c.GetPR(ctx, repo, number)
+		},
+		getThreads: func(ctx context.Context, repo string, number int) ([]github.ReviewThread, bool, error) {
+			c, err := github.NewDefault()
+			if err != nil {
+				return nil, false, err
+			}
+			return c.GetReviewThreads(ctx, repo, number)
 		},
 		checkout: workspace.New(paths.CacheDir(), subproc.Exec).Checkout,
 		newReviewer: func(name string, a config.Agent) (agent.Reviewer, error) {
@@ -322,7 +330,7 @@ func startGhost(cfgPath, dbPath string, stdout, stderr io.Writer, d deps, once *
 		refresh = p.PollNow
 	}
 	eng := engine.New(cfg, engine.Deps{
-		Store: st, GetPR: d.getPR, Checkout: d.checkout, NewReviewer: d.newReviewer,
+		Store: st, GetPR: d.getPR, GetThreads: d.getThreads, Checkout: d.checkout, NewReviewer: d.newReviewer,
 		PostReview: d.postReview, HasReview: d.hasReview, Approve: d.approve, Log: logger,
 		AddLabel: d.addLabel, Refresh: refresh,
 	})

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -35,12 +36,13 @@ type reviewHarness struct {
 	checkedOut bool
 	cleaned    bool
 	agentName  string
+	ctxDir     string
 }
 
 func newReviewHarness(t *testing.T, extraConfig string) (*reviewHarness, deps) {
 	t.Helper()
 	dir := t.TempDir()
-	h := &reviewHarness{cfg: filepath.Join(dir, "config.toml"), rev: &fakeReviewer{res: agent.ReviewResult{
+	h := &reviewHarness{cfg: filepath.Join(dir, "config.toml"), ctxDir: t.TempDir(), rev: &fakeReviewer{res: agent.ReviewResult{
 		Verdict: agent.RequestChanges, Summary: "Needs a nil check.", CostUSD: 0.42,
 		Comments: []agent.InlineComment{{Path: "parser.go", Line: 12, Body: "nil deref", Severity: "blocking"}},
 	}}}
@@ -55,7 +57,7 @@ func newReviewHarness(t *testing.T, extraConfig string) (*reviewHarness, deps) {
 	}
 	d.checkout = func(_ context.Context, repo string, n int, base, sha string) (workspace.Workspace, func(), error) {
 		h.checkedOut = true
-		return workspace.Workspace{Dir: "/tmp/wt", ContextDir: "/tmp/ctx", DiffPath: "/tmp/ctx/diff.patch", CommitsPath: "/tmp/ctx/commits.txt"},
+		return workspace.Workspace{Dir: "/tmp/wt", ContextDir: h.ctxDir, DiffPath: "/tmp/ctx/diff.patch", CommitsPath: "/tmp/ctx/commits.txt"},
 			func() { h.cleaned = true }, nil
 	}
 	d.newReviewer = func(name string, a config.Agent) (agent.Reviewer, error) {
@@ -80,7 +82,7 @@ func TestReviewDryRun(t *testing.T) {
 	if !h.checkedOut || !h.cleaned {
 		t.Error("worktree not checked out and cleaned up")
 	}
-	if h.rev.got.Dir != "/tmp/wt" || h.rev.got.ContextDir != "/tmp/ctx" || h.rev.got.MaxCostUSD != 1.5 {
+	if h.rev.got.Dir != "/tmp/wt" || h.rev.got.ContextDir != h.ctxDir || h.rev.got.MaxCostUSD != 1.5 {
 		t.Errorf("request = %+v", h.rev.got)
 	}
 	if !strings.Contains(h.rev.got.Prompt, "o/r#7") || !strings.Contains(h.rev.got.Prompt, "/tmp/ctx/diff.patch") || !strings.HasSuffix(h.rev.got.Prompt, agent.OutputContract) {
@@ -102,6 +104,54 @@ func TestReviewShowPromptSpendsNothing(t *testing.T) {
 	}
 	if h.checkedOut || h.agentName != "" {
 		t.Error("--show-prompt must not check out or run the agent")
+	}
+}
+
+func TestReviewDryRunReadsOpenThreads(t *testing.T) {
+	h, d := newReviewHarness(t, "")
+	d.getThreads = func(_ context.Context, repo string, n int) ([]github.ReviewThread, bool, error) {
+		if repo != "o/r" || n != 7 {
+			t.Errorf("threads fetched for %s#%d", repo, n)
+		}
+		return []github.ReviewThread{{ID: "TH_a", Path: "parser.go", Line: 42,
+			Comments: []github.ThreadComment{{Author: "alice", Body: "nil deref"}}}}, true, nil
+	}
+	var out, errb bytes.Buffer
+	if code := run([]string{"--config", h.cfg, "review", "o/r#7", "--dry-run"}, &out, &errb, d); code != 0 {
+		t.Fatalf("exit %d: %s", code, errb.String())
+	}
+	path := filepath.Join(h.ctxDir, "threads.txt")
+	if !strings.Contains(h.rev.got.Prompt, path) {
+		t.Errorf("prompt lacks %s:\n%s", path, h.rev.got.Prompt)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(data), "T1 parser.go:42") || !strings.Contains(string(data), "more open threads") {
+		t.Errorf("threads file = %q (%v)", data, err)
+	}
+}
+
+func TestReviewDryRunFailsWhenThreadsFail(t *testing.T) {
+	h, d := newReviewHarness(t, "")
+	d.getThreads = func(context.Context, string, int) ([]github.ReviewThread, bool, error) {
+		return nil, false, errors.New("graphql down")
+	}
+	var out, errb bytes.Buffer
+	if code := run([]string{"--config", h.cfg, "review", "o/r#7", "--dry-run"}, &out, &errb, d); code != 1 || !strings.Contains(errb.String(), "graphql down") {
+		t.Errorf("exit %d: %s", code, errb.String())
+	}
+	if h.rev.got.Prompt != "" {
+		t.Error("the agent ran without the open threads")
+	}
+}
+
+func TestReviewShowPromptNamesThreadsFile(t *testing.T) {
+	h, d := newReviewHarness(t, "")
+	var out, errb bytes.Buffer
+	if code := run([]string{"--config", h.cfg, "review", "o/r#7", "--show-prompt"}, &out, &errb, d); code != 0 {
+		t.Fatalf("exit %d: %s", code, errb.String())
+	}
+	if !strings.Contains(out.String(), "<context>/threads.txt") {
+		t.Errorf("prompt lacks the threads file:\n%s", out.String())
 	}
 }
 
@@ -172,7 +222,7 @@ func TestReviewUsesCanonicalRepoName(t *testing.T) {
 	}
 	d.checkout = func(_ context.Context, repo string, n int, base, sha string) (workspace.Workspace, func(), error) {
 		checkedOut = repo
-		return workspace.Workspace{Dir: "/wt"}, func() {}, nil
+		return workspace.Workspace{Dir: "/wt", ContextDir: h.ctxDir}, func() {}, nil
 	}
 	var out, errb bytes.Buffer
 	if code := run([]string{"--config", h.cfg, "review", "CLI/CLI#7", "--dry-run"}, &out, &errb, d); code != 0 {
