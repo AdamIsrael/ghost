@@ -262,16 +262,15 @@ func TestThreadLines(t *testing.T) {
 		{ID: "c", Path: "db.go", Line: 7, Severity: "nit", Status: "not_an_issue", Reason: "retry already bounded"},
 	}
 	open := []github.OpenThread{{ID: "a"}, {ID: "b"}, {ID: "c"}}
-	// a is resolved since: it still shows, without the hold marker.
-	got := strings.Join(lines(strings.Join(testStyles.threadLines(ts, open[1:]), "\n")), "\n")
+	got := strings.Join(lines(strings.Join(testStyles.threadLines(ts, open, true), "\n")), "\n")
 	want := "Open threads (3)\n" +
-		"  ✓ parser.go:42  blocking  still there  (replied)\n" +
+		"  ✓ parser.go:42  blocking  still there  (replied) ← holds auto-approve\n" +
 		"  ✓ api.go:10     blocking  looks fixed  (replied) ← holds auto-approve\n" +
 		"  ✗ db.go:7       nit       disagree: retry already bounded"
 	if got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
-	if l := testStyles.threadLines(nil, open); l != nil {
+	if l := testStyles.threadLines(nil, open, true); l != nil {
 		t.Errorf("empty ratings gave %v", l)
 	}
 	pr := samplePR(1, "t")
@@ -279,12 +278,57 @@ func TestThreadLines(t *testing.T) {
 		t.Error("detail without threads shows Open threads")
 	}
 	pr.OpenThreads = open
-	out := ansi.Strip(testStyles.renderDetail(&pr, engine.PRState{Threads: ts}, nil, true, "", testNow, 80, 40))
-	if !strings.Contains(out, "Open threads (3)") || !strings.Contains(out, "parser.go:42") {
+	out := ansi.Strip(testStyles.renderDetail(&pr, engine.PRState{Threads: ts, ThreadsHold: true}, nil, true, "", testNow, 80, 40))
+	if !strings.Contains(out, "Open threads (3)") || !strings.Contains(out, "parser.go:42") || !strings.Contains(out, "holds auto-approve") {
 		t.Errorf("detail missing threads:\n%s", out)
 	}
 	ts[2].Reason = "bad\x1b[31m\nline"
-	if l := testStyles.threadLines(ts, open); len(l) != 4 || strings.ContainsAny(ansi.Strip(strings.Join(l, "")), "\x1b") {
+	l := testStyles.threadLines(ts, open, true)
+	if joined := ansi.Strip(strings.Join(l, "")); len(l) != 4 || strings.ContainsAny(joined, "\x1b\n") {
 		t.Errorf("untrusted reason not flattened: %q", l)
+	}
+}
+
+// Threads resolved since the review are no longer open, so they're left out
+// and the header counts only what's listed.
+func TestThreadLinesDropsResolved(t *testing.T) {
+	ts := []engine.ThreadRating{
+		{ID: "a", Path: "parser.go", Line: 42, Severity: "blocking", Status: "still_there"},
+		{ID: "b", Path: "api.go", Line: 10, Severity: "blocking", Status: "looks_fixed"},
+	}
+	got := strings.Join(lines(strings.Join(testStyles.threadLines(ts, []github.OpenThread{{ID: "b"}}, true), "\n")), "\n")
+	want := "Open threads (1)\n" +
+		"  ✓ api.go:10  blocking  looks fixed ← holds auto-approve"
+	if got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	if l := testStyles.threadLines(ts, nil, true); l != nil {
+		t.Errorf("all resolved gave %v", l)
+	}
+}
+
+// With auto-approve off (or no_blocking_comments off) nothing is held.
+func TestThreadLinesNoHoldMarkerWhenNothingHolds(t *testing.T) {
+	ts := []engine.ThreadRating{{ID: "a", Path: "parser.go", Line: 42, Severity: "blocking", Status: "still_there"}}
+	got := strings.Join(lines(strings.Join(testStyles.threadLines(ts, []github.OpenThread{{ID: "a"}}, false), "\n")), "\n")
+	if strings.Contains(got, "holds auto-approve") {
+		t.Errorf("hold marker shown while nothing holds:\n%s", got)
+	}
+}
+
+// A file-level thread has no line: show the path alone, and pad wide
+// characters by the cells they take, so columns still line up.
+func TestThreadLinesFileLevelAndWidePaths(t *testing.T) {
+	ts := []engine.ThreadRating{
+		{ID: "a", Path: "文档.go", Line: 3, Severity: "nit", Status: "still_there"},
+		{ID: "b", Path: "README.md", Severity: "nit", Status: "still_there"},
+	}
+	open := []github.OpenThread{{ID: "a"}, {ID: "b"}}
+	got := strings.Join(lines(strings.Join(testStyles.threadLines(ts, open, true), "\n")), "\n")
+	want := "Open threads (2)\n" +
+		"  ✓ 文档.go:3  nit       still there\n" +
+		"  ✓ README.md  nit       still there"
+	if got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
 }

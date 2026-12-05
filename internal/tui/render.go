@@ -217,7 +217,7 @@ func (sty styles) renderDetail(pr *github.PR, rs engine.PRState, desc []prbody.L
 	}
 	ls = append(ls, "")
 	ls = append(ls, sty.reviewLines(rs, pr.HeadSHA, logPath, width)...)
-	if tl := sty.threadLines(rs.Threads, pr.OpenThreads); tl != nil {
+	if tl := sty.threadLines(rs.Threads, pr.OpenThreads, rs.ThreadsHold); tl != nil {
 		ls = append(ls, "")
 		ls = append(ls, tl...)
 	}
@@ -291,25 +291,32 @@ func (sty styles) renderStatusBar(si statusInfo, width int) string {
 // the log has it in full.
 const maxEventLines = 6
 
-// threadLines lists the review's thread ratings. A blocking thread still
-// open on GitHub is marked as holding auto-approve; one resolved since is
-// listed without the mark. Path and reason are untrusted.
-func (sty styles) threadLines(ts []engine.ThreadRating, open []github.OpenThread) []string {
-	if len(ts) == 0 {
-		return nil
-	}
+// threadLines lists the review's ratings of threads still open on GitHub;
+// threads resolved since are left out. When holds is set (auto-approve with
+// no_blocking_comments), a blocking thread is marked as holding auto-approve.
+// Path and reason are untrusted.
+func (sty styles) threadLines(ts []engine.ThreadRating, open []github.OpenThread, holds bool) []string {
 	isOpen := make(map[string]bool, len(open))
 	for _, o := range open {
 		isOpen[o.ID] = true
 	}
-	locs := make([]string, len(ts))
+	var shown []engine.ThreadRating
+	for _, t := range ts {
+		if isOpen[t.ID] {
+			shown = append(shown, t)
+		}
+	}
+	if len(shown) == 0 {
+		return nil
+	}
+	locs := make([]string, len(shown))
 	w := 0
-	for i, t := range ts {
-		locs[i] = fmt.Sprintf("%s:%d", cleanLine(t.Path), t.Line)
+	for i, t := range shown {
+		locs[i] = cleanLine(t.Where())
 		w = max(w, lipgloss.Width(locs[i]))
 	}
-	ls := []string{sty.heading.Render(fmt.Sprintf("Open threads (%d)", len(ts)))}
-	for i, t := range ts {
+	ls := []string{sty.heading.Render(fmt.Sprintf("Open threads (%d)", len(shown)))}
+	for i, t := range shown {
 		mark, label := sty.success.Render("✓"), ""
 		switch t.Status {
 		case agent.StillThere:
@@ -321,11 +328,13 @@ func (sty styles) threadLines(ts []engine.ThreadRating, open []github.OpenThread
 		default:
 			label = cleanLine(t.Status)
 		}
-		line := fmt.Sprintf("  %s %-*s  %-8s  %s", mark, w, locs[i], cleanLine(t.Severity), label)
+		// Pad by display cells, not bytes or runes, so wide paths line up.
+		loc := locs[i] + strings.Repeat(" ", w-lipgloss.Width(locs[i]))
+		line := fmt.Sprintf("  %s %s  %-8s  %s", mark, loc, cleanLine(t.Severity), label)
 		if t.Replied {
 			line += "  (replied)"
 		}
-		if t.Severity == "blocking" && isOpen[t.ID] {
+		if holds && t.Severity == "blocking" {
 			line += sty.warning.Render(" ← holds auto-approve")
 		}
 		ls = append(ls, line)
