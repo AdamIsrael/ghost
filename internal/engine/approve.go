@@ -59,14 +59,18 @@ func (e *Engine) blockedForApproval(r *store.Review) string {
 // ApprovalBlockers lists why auto-approve wouldn't approve the PR's waiting
 // review now, using the same checks it does (whether or not auto-approve is
 // on): nil when nothing would hold it. It changes nothing. The user may
-// still approve over these when posting.
-func (e *Engine) ApprovalBlockers(ctx context.Context, repo string, number int) ([]string, error) {
+// still approve over these when posting. reviewID, when not 0, is the review
+// the user read; a newer one is refused.
+func (e *Engine) ApprovalBlockers(ctx context.Context, repo string, number int, reviewID int64) ([]string, error) {
 	r, err := e.d.Store.LatestReview(repo, number)
 	if err != nil {
 		return nil, err
 	}
 	if r == nil || (r.State != store.Ready && r.State != store.PostUnknown) {
 		return nil, errors.New("no review is waiting to be posted")
+	}
+	if reviewID != 0 && r.ID != reviewID {
+		return nil, errNewerReview
 	}
 	d, err := e.d.GetPR(ctx, repo, number)
 	if err != nil {

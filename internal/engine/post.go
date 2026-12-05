@@ -19,9 +19,10 @@ import (
 // whose earlier post may not have reached GitHub (state post-unknown). event
 // is the review type the user picked (a github.Event* constant), or "" for
 // the one the agent's verdict gives. A retry always uses the type of the
-// first attempt, which may already be on GitHub. It returns the outcome
-// line it audited.
-func (e *Engine) PostPending(ctx context.Context, repo string, number int, event string) (string, error) {
+// first attempt, which may already be on GitHub. reviewID, when not 0, is
+// the review the user read: a newer one is refused rather than posted in
+// its place. It returns the outcome line it audited.
+func (e *Engine) PostPending(ctx context.Context, repo string, number int, reviewID int64, event string) (string, error) {
 	switch event {
 	case "", github.EventComment, github.EventRequestChanges, github.EventApprove:
 	default:
@@ -39,6 +40,9 @@ func (e *Engine) PostPending(ctx context.Context, repo string, number int, event
 	if r == nil || (r.State != store.Ready && r.State != store.PostUnknown) {
 		return "", errors.New("no review is waiting to be posted")
 	}
+	if reviewID != 0 && r.ID != reviewID {
+		return "", errNewerReview
+	}
 	return e.post(ctx, r, event)
 }
 
@@ -50,6 +54,9 @@ func eventFor(verdict string) string {
 	}
 	return github.EventComment
 }
+
+// errNewerReview: the review the user chose for isn't the latest any more.
+var errNewerReview = errors.New("a newer review is ready; press P again")
 
 func marker(id int64) string { return fmt.Sprintf("<!-- ghost-review-id:%d -->", id) }
 
@@ -121,7 +128,7 @@ func (e *Engine) post(ctx context.Context, r *store.Review, event string) (strin
 		return "", err
 	}
 	// Re-check: the stored text is what gets posted.
-	if found := secrets.Scan(reviewText(r.Summary, comments)); len(found) > 0 {
+	if found := secrets.Scan(reviewText(r.Summary+"\n"+r.VerdictNote, comments)); len(found) > 0 {
 		r.State, r.Error = store.Blocked, "possible secret in review: "+secrets.Kinds(found)
 		e.save(r)
 		e.audit(r.PRID, r.ID, "blocked", r.Error+"; it will not be posted")

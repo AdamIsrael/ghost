@@ -12,7 +12,7 @@ import (
 )
 
 func readyEngine(verdict string) *fakeEngine {
-	return &fakeEngine{state: engine.PRState{Latest: &store.Review{State: store.Ready, Verdict: verdict, Summary: "S"}}}
+	return &fakeEngine{state: engine.PRState{Latest: &store.Review{ID: 7, State: store.Ready, Verdict: verdict, Summary: "S"}}}
 }
 
 // press sends k and runs whatever command it returns, until none is left.
@@ -114,5 +114,39 @@ func TestDetailShowsVerdictNote(t *testing.T) {
 	fe.state.Latest.VerdictNote = "Changes requested because 1 open thread is still unresolved: a.go:3."
 	if out := screen(withEngine(t, fe)); !strings.Contains(out, "still unresolved: a.go:3.") {
 		t.Errorf("verdict note not shown:\n%s", out)
+	}
+}
+
+// The prompt acts on the review the user read (id 7), not whatever is latest
+// when the key arrives.
+func TestPostPromptNamesTheReviewShown(t *testing.T) {
+	fe := readyEngine("approve")
+	press(press(withEngine(t, fe), "P"), "c")
+	if len(fe.postIDs) != 1 || fe.postIDs[0] != 7 {
+		t.Errorf("c: review ids = %v, want [7]", fe.postIDs)
+	}
+	fe = readyEngine("approve")
+	fe.blockers = []string{"CI is pending"}
+	press(press(press(withEngine(t, fe), "P"), "a"), "y")
+	if len(fe.blockerIDs) != 1 || fe.blockerIDs[0] != 7 || len(fe.postIDs) != 1 || fe.postIDs[0] != 7 {
+		t.Errorf("a,y: blocker ids = %v, post ids = %v, want [7] [7]", fe.blockerIDs, fe.postIDs)
+	}
+}
+
+// A blockers result that arrives after another prompt opened is dropped:
+// its reasons may already be out of date.
+func TestBlockersIgnoredWhileAnotherPromptIsOpen(t *testing.T) {
+	fe := readyEngine("approve")
+	fe.blockers = []string{"CI is pending"}
+	m := press(withEngine(t, fe), "P")
+	m, fetch := m.Update(key("a")) // the blockers fetch is in flight
+	m, _ = m.Update(key("a"))      // approve by hand opens its own prompt
+	m, _ = m.Update(fetch())
+	if m.(Model).approveAnyway != nil {
+		t.Fatal("approve-anyway prompt opened over the approve-by-hand prompt")
+	}
+	m = press(m, "n")
+	if m.(Model).approveAnyway != nil || len(fe.posted) != 0 {
+		t.Errorf("posted %v", fe.posted)
 	}
 }

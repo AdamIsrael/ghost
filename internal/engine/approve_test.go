@@ -502,7 +502,7 @@ func TestApprovalBlockers(t *testing.T) {
 			}
 			c.setup(h)
 			h.mu.Unlock()
-			got, err := h.e.ApprovalBlockers(context.Background(), "o/r", 1)
+			got, err := h.e.ApprovalBlockers(context.Background(), "o/r", 1, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -527,14 +527,14 @@ func TestApprovalBlockers(t *testing.T) {
 
 func TestApprovalBlockersErrors(t *testing.T) {
 	h := approvingHarness(t, nil)
-	if _, err := h.e.ApprovalBlockers(context.Background(), "o/r", 1); err == nil || err.Error() != "no review is waiting to be posted" {
+	if _, err := h.e.ApprovalBlockers(context.Background(), "o/r", 1, 0); err == nil || err.Error() != "no review is waiting to be posted" {
 		t.Errorf("no review: err = %v", err)
 	}
 	h.readyReview(t)
 	h.mu.Lock()
 	h.getPRErr = errors.New("boom")
 	h.mu.Unlock()
-	if _, err := h.e.ApprovalBlockers(context.Background(), "o/r", 1); err == nil || !strings.Contains(err.Error(), "boom") {
+	if _, err := h.e.ApprovalBlockers(context.Background(), "o/r", 1, 0); err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Errorf("GetPR error: err = %v", err)
 	}
 }

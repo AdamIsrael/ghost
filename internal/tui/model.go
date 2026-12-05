@@ -53,8 +53,8 @@ type Engine interface {
 	Snapshot() engine.Snapshot
 	PRState(repo string, number int) engine.PRState
 	Rereview(github.PR) error
-	PostPending(ctx context.Context, repo string, number int, event string) (string, error)
-	ApprovalBlockers(ctx context.Context, repo string, number int) ([]string, error)
+	PostPending(ctx context.Context, repo string, number int, reviewID int64, event string) (string, error)
+	ApprovalBlockers(ctx context.Context, repo string, number int, reviewID int64) ([]string, error)
 	TogglePause() bool
 	Changes() <-chan struct{}
 	Approve(ctx context.Context, repo string, number int) error
@@ -318,14 +318,17 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.bodies[msg.key] = msg.lines
 	case blockersMsg:
 		m.flash = ""
+		if m.confirmPost != nil || m.confirmApprove != nil || m.approveAnyway != nil || m.confirmDelete != "" || m.form != nil {
+			return m, nil // another prompt opened meanwhile; these reasons may be stale
+		}
 		if msg.err != nil {
 			m.flash = "approve: " + msg.err.Error()
 			return m, nil
 		}
 		if len(msg.reasons) == 0 {
-			return m, m.postAs(msg.pr, github.EventApprove)
+			return m, m.postAs(msg.pr, msg.reviewID, github.EventApprove)
 		}
-		m.approveAnyway = &approveAnyway{pr: msg.pr, reasons: msg.reasons}
+		m.approveAnyway = &approveAnyway{pr: msg.pr, reviewID: msg.reviewID, reasons: msg.reasons}
 		return m, nil
 	case engineDoneMsg:
 		m.flash = msg.ok
@@ -432,10 +435,10 @@ func (m Model) handleKey(k string) (tea.Model, tea.Cmd) {
 		// whose result is unknown, or nothing to post) goes straight to the
 		// engine, which retries with the first attempt's type or says why not.
 		if l := m.opts.Engine.PRState(pr.Repo, pr.Number).Latest; l != nil && l.State == store.Ready {
-			m.confirmPost = &postChoice{pr: *pr, def: defaultEvent(l.Verdict)}
+			m.confirmPost = &postChoice{pr: *pr, reviewID: l.ID, def: defaultEvent(l.Verdict)}
 			return m, nil
 		}
-		return m, m.postAs(*pr, "")
+		return m, m.postAs(*pr, 0, "")
 	case "p":
 		if m.opts.Engine != nil {
 			m.opts.Engine.TogglePause()
@@ -772,22 +775,25 @@ func (m *Model) forgetGoneViews(old string) {
 // postChoice is a ready review waiting for the user to pick its type; def is
 // the type the agent's verdict suggests (taken by enter).
 type postChoice struct {
-	pr  github.PR
-	def string
+	pr       github.PR
+	reviewID int64 // the review shown; a newer one isn't posted in its place
+	def      string
 }
 
 // approveAnyway is an approve-on-post waiting for y/n because auto-approve's
 // rules would hold it for reasons.
 type approveAnyway struct {
-	pr      github.PR
-	reasons []string
+	pr       github.PR
+	reviewID int64
+	reasons  []string
 }
 
 // blockersMsg carries what would hold an approval of pr.
 type blockersMsg struct {
-	pr      github.PR
-	reasons []string
-	err     error
+	pr       github.PR
+	reviewID int64
+	reasons  []string
+	err      error
 }
 
 var eventLabel = map[string]string{
@@ -815,14 +821,14 @@ func (m Model) handlePostKey(k string) (tea.Model, tea.Cmd) {
 	case event == "" || m.opts.Engine == nil:
 		return m, nil // esc, or any other key, cancels
 	case event == github.EventApprove:
-		e, p := m.opts.Engine, c.pr
+		e, p, id := m.opts.Engine, c.pr, c.reviewID
 		m.flash = fmt.Sprintf("checking %s#%d…", p.Repo, p.Number)
 		return m, func() tea.Msg {
-			reasons, err := e.ApprovalBlockers(context.Background(), p.Repo, p.Number)
-			return blockersMsg{pr: p, reasons: reasons, err: err}
+			reasons, err := e.ApprovalBlockers(context.Background(), p.Repo, p.Number, id)
+			return blockersMsg{pr: p, reviewID: id, reasons: reasons, err: err}
 		}
 	}
-	return m, m.postAs(c.pr, event)
+	return m, m.postAs(c.pr, c.reviewID, event)
 }
 
 func (m Model) handleApproveAnywayKey(k string) (tea.Model, tea.Cmd) {
@@ -831,14 +837,15 @@ func (m Model) handleApproveAnywayKey(k string) (tea.Model, tea.Cmd) {
 	if k != "y" || m.opts.Engine == nil {
 		return m, nil
 	}
-	return m, m.postAs(a.pr, github.EventApprove)
+	return m, m.postAs(a.pr, a.reviewID, github.EventApprove)
 }
 
 // postAs posts p's waiting review as event ("" = the engine's choice).
-func (m Model) postAs(p github.PR, event string) tea.Cmd {
+// reviewID is the review the user chose for (0 = whichever is waiting).
+func (m Model) postAs(p github.PR, reviewID int64, event string) tea.Cmd {
 	e, ref := m.opts.Engine, fmt.Sprintf("%s#%d", p.Repo, p.Number)
 	return func() tea.Msg {
-		out, err := e.PostPending(context.Background(), p.Repo, p.Number, event)
+		out, err := e.PostPending(context.Background(), p.Repo, p.Number, reviewID, event)
 		if err != nil {
 			return engineDoneMsg{what: "post", pr: ref, err: err}
 		}

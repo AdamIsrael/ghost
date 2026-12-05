@@ -14,7 +14,7 @@ import (
 
 // postPending posts PR n's review the way Ghost picks by default.
 func (h *harness) postPending(n int) error {
-	_, err := h.e.PostPending(context.Background(), "o/r", n, "")
+	_, err := h.e.PostPending(context.Background(), "o/r", n, 0, "")
 	return err
 }
 
@@ -35,7 +35,7 @@ func autoApproving(t *testing.T) *harness {
 func TestPostAsApprove(t *testing.T) {
 	h := autoApproving(t)
 	h.readyReview(t)
-	out, err := h.e.PostPending(context.Background(), "o/r", 1, github.EventApprove)
+	out, err := h.e.PostPending(context.Background(), "o/r", 1, 0, github.EventApprove)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestPostAsApprove(t *testing.T) {
 func TestPostAsCommentAndRequestChanges(t *testing.T) {
 	h := newHarness(t, nil) // the agent asks for changes
 	h.readyReview(t)
-	if _, err := h.e.PostPending(context.Background(), "o/r", 1, github.EventComment); err != nil {
+	if _, err := h.e.PostPending(context.Background(), "o/r", 1, 0, github.EventComment); err != nil {
 		t.Fatal(err)
 	}
 	if p := h.postAt(0); p.Event != "COMMENT" {
@@ -78,7 +78,7 @@ func TestPostAsCommentAndRequestChanges(t *testing.T) {
 
 	h2 := approvingHarness(t, nil)
 	h2.readyReview(t)
-	if _, err := h2.e.PostPending(context.Background(), "o/r", 1, github.EventRequestChanges); err != nil {
+	if _, err := h2.e.PostPending(context.Background(), "o/r", 1, 0, github.EventRequestChanges); err != nil {
 		t.Fatal(err)
 	}
 	if p := h2.postAt(0); p.Event != "REQUEST_CHANGES" {
@@ -100,7 +100,7 @@ func TestPostDefaultEventFromVerdict(t *testing.T) {
 func TestPostUnknownEventRejected(t *testing.T) {
 	h := newHarness(t, nil)
 	h.readyReview(t)
-	_, err := h.e.PostPending(context.Background(), "o/r", 1, "MERGE")
+	_, err := h.e.PostPending(context.Background(), "o/r", 1, 0, "MERGE")
 	if err == nil || err.Error() != `unknown review type "MERGE"` {
 		t.Fatalf("err = %v", err)
 	}
@@ -116,7 +116,7 @@ func TestPostApproveRetryUsesStoredEvent(t *testing.T) {
 			return github.PostResult{}, errors.New("connection reset")
 		}
 		h.readyReview(t)
-		if _, err := h.e.PostPending(context.Background(), "o/r", 1, github.EventApprove); err == nil {
+		if _, err := h.e.PostPending(context.Background(), "o/r", 1, 0, github.EventApprove); err == nil {
 			t.Fatal("want error")
 		}
 		if r, _ := h.st.LatestReview("o/r", 1); r.State != store.PostUnknown || r.PostEvent != "APPROVE" {
@@ -125,7 +125,7 @@ func TestPostApproveRetryUsesStoredEvent(t *testing.T) {
 		h.mu.Lock()
 		h.onGH, h.postFn = onGH, nil
 		h.mu.Unlock()
-		if _, err := h.e.PostPending(context.Background(), "o/r", 1, ""); err != nil {
+		if _, err := h.e.PostPending(context.Background(), "o/r", 1, 0, ""); err != nil {
 			t.Fatal(err)
 		}
 		r, _ := h.st.LatestReview("o/r", 1)
@@ -146,7 +146,7 @@ func TestPostApproveOwnPRDowngraded(t *testing.T) {
 	h := approvingHarness(t, nil)
 	h.postFn = func(github.ReviewPost) (github.PostResult, error) { return github.PostResult{Downgraded: true}, nil }
 	h.readyReview(t)
-	out, err := h.e.PostPending(context.Background(), "o/r", 1, github.EventApprove)
+	out, err := h.e.PostPending(context.Background(), "o/r", 1, 0, github.EventApprove)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,11 +174,50 @@ func TestVerdictNoteOnlyForRequestChanges(t *testing.T) {
 		if err := h.st.SaveReview(r); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := h.e.PostPending(context.Background(), "o/r", 1, c.event); err != nil {
+		if _, err := h.e.PostPending(context.Background(), "o/r", 1, 0, c.event); err != nil {
 			t.Fatal(err)
 		}
 		if got := h.postAt(0).Body; got != c.want+marker(r.ID) {
 			t.Errorf("%s with note %q: body = %q", c.event, c.note, got)
 		}
+	}
+}
+
+// The prompt names the review the user read; a newer one isn't posted in
+// its place.
+func TestPostRefusesAReviewOtherThanTheOneShown(t *testing.T) {
+	h := approvingHarness(t, nil)
+	h.readyReview(t)
+	r, _ := h.st.LatestReview("o/r", 1)
+	_, err := h.e.PostPending(context.Background(), "o/r", 1, r.ID+1, github.EventApprove)
+	if err == nil || err.Error() != "a newer review is ready; press P again" {
+		t.Fatalf("err = %v", err)
+	}
+	if h.postCount() != 0 || h.state(1) != store.Ready {
+		t.Errorf("posts %d state %s", h.postCount(), h.state(1))
+	}
+	if _, err := h.e.ApprovalBlockers(context.Background(), "o/r", 1, r.ID+1); err == nil || err.Error() != "a newer review is ready; press P again" {
+		t.Errorf("blockers err = %v", err)
+	}
+	if _, err := h.e.PostPending(context.Background(), "o/r", 1, r.ID, github.EventApprove); err != nil {
+		t.Errorf("the shown review: %v", err)
+	}
+}
+
+// The note goes into the body for a request for changes, so the secrets
+// scan covers it too.
+func TestVerdictNoteIsSecretScanned(t *testing.T) {
+	h := newHarness(t, nil)
+	h.readyReview(t)
+	r, _ := h.st.LatestReview("o/r", 1)
+	r.VerdictNote = "Changes requested because 1 open thread is still unresolved: AKIA" + strings.Repeat("Q", 16) + "."
+	if err := h.st.SaveReview(r); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.e.PostPending(context.Background(), "o/r", 1, 0, github.EventRequestChanges); err == nil {
+		t.Fatal("want blocked")
+	}
+	if h.postCount() != 0 || h.state(1) != store.Blocked {
+		t.Errorf("posts %d state %s", h.postCount(), h.state(1))
 	}
 }
