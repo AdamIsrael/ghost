@@ -13,6 +13,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/AdamIsrael/ghost/internal/agent"
 	"github.com/AdamIsrael/ghost/internal/config"
 	"github.com/AdamIsrael/ghost/internal/engine"
 	"github.com/AdamIsrael/ghost/internal/github"
@@ -81,8 +82,10 @@ type Model struct {
 
 	views          []config.View // owned copy; edited with n/e/d
 	form           *viewForm
-	confirmDelete  string     // name of the view awaiting y/n
-	confirmApprove *github.PR // PR awaiting y/n to approve by hand
+	confirmDelete  string         // name of the view awaiting y/n
+	confirmApprove *github.PR     // PR awaiting y/n to approve by hand
+	confirmPost    *postChoice    // review awaiting c/r/a to post
+	approveAnyway  *approveAnyway // approve-on-post awaiting y/n over what would hold it
 
 	// PR descriptions, rendered off the UI thread (goldmark can take
 	// seconds on hostile input) and kept per body and width.
@@ -313,6 +316,17 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			clear(m.bodies)
 		}
 		m.bodies[msg.key] = msg.lines
+	case blockersMsg:
+		m.flash = ""
+		if msg.err != nil {
+			m.flash = "approve: " + msg.err.Error()
+			return m, nil
+		}
+		if len(msg.reasons) == 0 {
+			return m, m.postAs(msg.pr, github.EventApprove)
+		}
+		m.approveAnyway = &approveAnyway{pr: msg.pr, reasons: msg.reasons}
+		return m, nil
 	case engineDoneMsg:
 		m.flash = msg.ok
 		if msg.err != nil {
@@ -352,6 +366,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.handleConfirmKey(msg.String())
 		case m.confirmApprove != nil:
 			return m.handleApproveKey(msg.String())
+		case m.confirmPost != nil:
+			return m.handlePostKey(msg.String())
+		case m.approveAnyway != nil:
+			return m.handleApproveAnywayKey(msg.String())
 		}
 		return m.handleKey(msg.String())
 	}
@@ -410,11 +428,14 @@ func (m Model) handleKey(k string) (tea.Model, tea.Cmd) {
 		if pr == nil || m.opts.Engine == nil {
 			return m, nil
 		}
-		e, repo, n := m.opts.Engine, pr.Repo, pr.Number
-		return m, func() tea.Msg {
-			_, err := e.PostPending(context.Background(), repo, n, "")
-			return engineDoneMsg{what: "post", pr: fmt.Sprintf("%s#%d", repo, n), err: err}
+		// A ready review asks which type to post as. Anything else (a post
+		// whose result is unknown, or nothing to post) goes straight to the
+		// engine, which retries with the first attempt's type or says why not.
+		if l := m.opts.Engine.PRState(pr.Repo, pr.Number).Latest; l != nil && l.State == store.Ready {
+			m.confirmPost = &postChoice{pr: *pr, def: defaultEvent(l.Verdict)}
+			return m, nil
 		}
+		return m, m.postAs(*pr, "")
 	case "p":
 		if m.opts.Engine != nil {
 			m.opts.Engine.TogglePause()
@@ -537,6 +558,13 @@ func (m Model) statusErr() string {
 	}
 	if p := m.confirmApprove; p != nil {
 		return approvePrompt(*p)
+	}
+	if c := m.confirmPost; c != nil {
+		return fmt.Sprintf("Post %s#%d as: c comment · r request changes · a approve (enter: %s) · esc cancel",
+			c.pr.Repo, c.pr.Number, eventLabel[c.def])
+	}
+	if a := m.approveAnyway; a != nil {
+		return fmt.Sprintf("⚠ %s — approve %s#%d anyway? y/n", strings.Join(a.reasons, " · "), a.pr.Repo, a.pr.Number)
 	}
 	if m.flash != "" {
 		return m.flash
@@ -738,5 +766,82 @@ func (m *Model) forgetGoneViews(old string) {
 		delete(m.prs, old)
 		delete(m.more, old)
 		delete(m.errs, old)
+	}
+}
+
+// postChoice is a ready review waiting for the user to pick its type; def is
+// the type the agent's verdict suggests (taken by enter).
+type postChoice struct {
+	pr  github.PR
+	def string
+}
+
+// approveAnyway is an approve-on-post waiting for y/n because auto-approve's
+// rules would hold it for reasons.
+type approveAnyway struct {
+	pr      github.PR
+	reasons []string
+}
+
+// blockersMsg carries what would hold an approval of pr.
+type blockersMsg struct {
+	pr      github.PR
+	reasons []string
+	err     error
+}
+
+var eventLabel = map[string]string{
+	github.EventComment:        "comment",
+	github.EventRequestChanges: "request changes",
+	github.EventApprove:        "approve",
+}
+
+// defaultEvent is the review type an agent's verdict suggests.
+func defaultEvent(verdict string) string {
+	switch verdict {
+	case string(agent.Approve):
+		return github.EventApprove
+	case string(agent.RequestChanges):
+		return github.EventRequestChanges
+	}
+	return github.EventComment
+}
+
+func (m Model) handlePostKey(k string) (tea.Model, tea.Cmd) {
+	c := *m.confirmPost
+	m.confirmPost = nil
+	event := map[string]string{"c": github.EventComment, "r": github.EventRequestChanges, "a": github.EventApprove, "enter": c.def}[k]
+	switch {
+	case event == "" || m.opts.Engine == nil:
+		return m, nil // esc, or any other key, cancels
+	case event == github.EventApprove:
+		e, p := m.opts.Engine, c.pr
+		m.flash = fmt.Sprintf("checking %s#%d…", p.Repo, p.Number)
+		return m, func() tea.Msg {
+			reasons, err := e.ApprovalBlockers(context.Background(), p.Repo, p.Number)
+			return blockersMsg{pr: p, reasons: reasons, err: err}
+		}
+	}
+	return m, m.postAs(c.pr, event)
+}
+
+func (m Model) handleApproveAnywayKey(k string) (tea.Model, tea.Cmd) {
+	a := *m.approveAnyway
+	m.approveAnyway = nil
+	if k != "y" || m.opts.Engine == nil {
+		return m, nil
+	}
+	return m, m.postAs(a.pr, github.EventApprove)
+}
+
+// postAs posts p's waiting review as event ("" = the engine's choice).
+func (m Model) postAs(p github.PR, event string) tea.Cmd {
+	e, ref := m.opts.Engine, fmt.Sprintf("%s#%d", p.Repo, p.Number)
+	return func() tea.Msg {
+		out, err := e.PostPending(context.Background(), p.Repo, p.Number, event)
+		if err != nil {
+			return engineDoneMsg{what: "post", pr: ref, err: err}
+		}
+		return engineDoneMsg{what: "post", pr: ref, ok: "posted " + ref + ": " + out}
 	}
 }

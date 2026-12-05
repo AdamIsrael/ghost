@@ -379,6 +379,10 @@ func (sty styles) reviewLines(st engine.PRState, prHead, logPath string, width i
 	case store.Ready:
 		ls = append(ls, "", sty.special.Bold(true).Render(fmt.Sprintf("── Pending review: %s, $%.2f (press P to post) ──", cleanLine(r.Verdict), r.CostUSD)))
 		ls = append(ls, strings.Split(ansi.Wrap(clean(r.Summary), max(width, 1), " "), "\n")...)
+		if r.VerdictNote != "" {
+			// Posted only when the review goes up as a request for changes.
+			ls = append(ls, sty.warning.Render(ansi.Wrap(cleanLine(r.VerdictNote), max(width, 1), " ")))
+		}
 		for _, c := range st.Comments {
 			ls = append(ls, wrapIndented(fmt.Sprintf("%s:%d [%s] %s", cleanLine(c.Path), c.Line, cleanLine(c.Severity), strings.TrimSpace(clean(c.Body))), width)...)
 		}
