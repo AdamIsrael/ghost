@@ -12,6 +12,7 @@
             "line": 10,
             "originalLine": 8,
             "comments": {
+              "totalCount": 2,
               "nodes": [
                 {
                   "fullDatabaseId": "1234567890123",
@@ -40,6 +41,7 @@
             "line": null,
             "originalLine": 22,
             "comments": {
+              "totalCount": 60,
               "nodes": [
                 {
                   "fullDatabaseId": "99",
@@ -58,6 +60,7 @@
             "line": 1,
             "originalLine": 1,
             "comments": {
+              "totalCount": 1,
               "nodes": [
                 {
                   "fullDatabaseId": "5",

@@ -18,7 +18,8 @@ func TestGetReviewThreads(t *testing.T) {
 	want := []ReviewThread{
 		{ID: "A", Path: "a.go", Line: 10, FirstCommentID: 1234567890123, Comments: []ThreadComment{
 			{Author: "alice", Body: "why?"}, {Author: "me", Body: "because", Mine: true}}},
-		{ID: "B", Path: "b.go", Line: 22, Outdated: true, FirstCommentID: 99, Comments: []ThreadComment{{Body: "old"}}},
+		{ID: "B", Path: "b.go", Line: 22, Outdated: true, FirstCommentID: 99, Comments: []ThreadComment{{Body: "old"}},
+			CommentsTruncated: true}, // totalCount 60 > 1 fetched
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("threads =\n%+v\nwant\n%+v", got, want)

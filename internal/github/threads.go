@@ -30,12 +30,16 @@ type ReviewThread struct {
 	Outdated       bool
 	FirstCommentID int64 // REST id of the thread's first comment, for replies
 	Comments       []ThreadComment
+	// CommentsTruncated means the thread has more comments than were
+	// fetched (the first 50), so a later one, such as Ghost's own earlier
+	// reply, may be missing from Comments.
+	CommentsTruncated bool
 }
 
 const threadsQuery = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      reviewThreads(first: 100) { totalCount nodes { id isResolved isOutdated path line originalLine comments(first: 50) { nodes { fullDatabaseId viewerDidAuthor author { login } body } } } }
+      reviewThreads(first: 100) { totalCount nodes { id isResolved isOutdated path line originalLine comments(first: 50) { totalCount nodes { fullDatabaseId viewerDidAuthor author { login } body } } } }
     }
   }
 }`
@@ -53,7 +57,8 @@ type threadsResponse struct {
 					Line         *int   `json:"line"`
 					OriginalLine *int   `json:"originalLine"`
 					Comments     struct {
-						Nodes []struct {
+						TotalCount int `json:"totalCount"`
+						Nodes      []struct {
 							FullDatabaseID  string `json:"fullDatabaseId"`
 							ViewerDidAuthor bool   `json:"viewerDidAuthor"`
 							Author          *struct {
@@ -93,7 +98,8 @@ func (c *Client) GetReviewThreads(ctx context.Context, repo string, number int) 
 		if n.IsResolved {
 			continue
 		}
-		t := ReviewThread{ID: n.ID, Path: n.Path, Outdated: n.IsOutdated}
+		t := ReviewThread{ID: n.ID, Path: n.Path, Outdated: n.IsOutdated,
+			CommentsTruncated: n.Comments.TotalCount > len(n.Comments.Nodes)}
 		switch {
 		case n.Line != nil:
 			t.Line = *n.Line

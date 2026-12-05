@@ -627,6 +627,32 @@ func TestPostRepliesSkipsResolved(t *testing.T) {
 	}
 }
 
+// A thread longer than the comments Ghost reads may hold Ghost's earlier
+// reply out of sight, so Ghost doesn't reply rather than risk a second one.
+func TestPostRepliesSkipsThreadWithUnreadComments(t *testing.T) {
+	long := func(int) ([]github.ReviewThread, error) {
+		ts := oneThread()
+		ts[0].CommentsTruncated = true
+		return ts, nil
+	}
+	h, replies, mu := replyHarness(t, agent.StillThere, "yes", long)
+	if err := h.e.PostPending(context.Background(), "o/r", 1); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	n := len(*replies)
+	mu.Unlock()
+	if n != 0 {
+		t.Errorf("replied to a thread with unread comments: %+v", *replies)
+	}
+	if h.state(1) != store.Posted {
+		t.Errorf("state = %s, want posted", h.state(1))
+	}
+	if h.auditCount(1, "reply skipped") != 1 {
+		t.Errorf("want one 'reply skipped' audit entry")
+	}
+}
+
 func TestPostRepliesSkipsSecret(t *testing.T) {
 	h, replies, mu := replyHarness(t, agent.LooksFixed, "key AKIA"+strings.Repeat("Q", 16),
 		func(int) ([]github.ReviewThread, error) { return oneThread(), nil })
