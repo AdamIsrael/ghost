@@ -9,6 +9,7 @@
         "url": "https://github.com/o/r/pull/42",
         "body": "Retries transient errors.",
         "isDraft": false,
+        "createdAt": "2026-10-01T08:00:00Z",
         "updatedAt": "2026-10-09T10:00:00Z",
         "additions": 120,
         "deletions": 30,

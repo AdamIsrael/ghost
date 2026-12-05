@@ -83,6 +83,64 @@ func TestRenderDetail(t *testing.T) {
 	}
 }
 
+// testNow is the render clock in detail-pane tests.
+var testNow = time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+
+// #37: when the PR was opened and last updated.
+func TestAgo(t *testing.T) {
+	for _, c := range []struct {
+		d    time.Duration
+		want string
+	}{
+		{-5 * time.Minute, "just now"}, // future: clock skew
+		{59 * time.Second, "just now"},
+		{time.Minute, "1m ago"},
+		{59 * time.Minute, "59m ago"},
+		{time.Hour, "1h ago"},
+		{23 * time.Hour, "23h ago"},
+		{24 * time.Hour, "1d ago"},
+		{29 * 24 * time.Hour, "29d ago"},
+		{30 * 24 * time.Hour, "1mo ago"},
+		{364 * 24 * time.Hour, "12mo ago"},
+		{365 * 24 * time.Hour, "1y ago"},
+	} {
+		if got := ago(testNow.Add(-c.d), testNow); got != c.want {
+			t.Errorf("ago(-%v) = %q, want %q", c.d, got, c.want)
+		}
+	}
+}
+
+func TestPRDates(t *testing.T) {
+	created := time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC)
+	updated := testNow.Add(-3 * time.Hour)
+	for _, c := range []struct {
+		pr   github.PR
+		want string
+	}{
+		{github.PR{CreatedAt: created, UpdatedAt: updated}, "Opened 12d ago (Nov 23)   Updated 3h ago"},
+		{github.PR{CreatedAt: created.AddDate(-1, 0, 0)}, "Opened 1y ago (Nov 23, 2025)"},
+		{github.PR{UpdatedAt: updated}, "Updated 3h ago"},
+		{github.PR{CreatedAt: created}, "Opened 12d ago (Nov 23)"},
+		{github.PR{}, ""},
+	} {
+		if got := prDates(c.pr, testNow); got != c.want {
+			t.Errorf("prDates(%v, %v) = %q, want %q", c.pr.CreatedAt, c.pr.UpdatedAt, got, c.want)
+		}
+	}
+}
+
+func TestRenderDetailShowsDates(t *testing.T) {
+	pr := samplePR(42, "Add retries")
+	if out := ansi.Strip(renderDetailNow(testStyles, &pr, engine.PRState{}, 80, 20)); strings.Contains(out, "Opened") || strings.Contains(out, "Updated") {
+		t.Errorf("zero dates should add no line:\n%s", out)
+	}
+	pr.CreatedAt, pr.UpdatedAt = time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC), testNow.Add(-3*time.Hour)
+	ls := lines(ansi.Strip(renderDetailNow(testStyles, &pr, engine.PRState{}, 80, 20)))
+	if len(ls) < 3 || !strings.Contains(ls[1], "@octocat") || !strings.Contains(ls[2], "Opened 12d ago (Nov 23)   Updated 3h ago") {
+		t.Errorf("dates line not under the author line:\n%s", strings.Join(ls, "\n"))
+	}
+}
+
 func TestRenderStatusBar(t *testing.T) {
 	si := statusInfo{
 		SpendUSD: 0, MaxDailyUSD: 10, LastPoll: time.Date(2026, 10, 9, 10, 4, 0, 0, time.Local),
@@ -153,7 +211,7 @@ func renderDetailNow(sty styles, pr *github.PR, rs engine.PRState, width, height
 	if pr != nil {
 		desc = prbody.Render(clean(pr.Body), width)
 	}
-	return sty.renderDetail(pr, rs, desc, true, "", width, height)
+	return sty.renderDetail(pr, rs, desc, true, "", testNow, width, height)
 }
 
 // #30: new commits since your review mark the row (+, bold status) and

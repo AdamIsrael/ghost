@@ -605,7 +605,7 @@ func (m Model) render() string {
 	if pr := m.selectedPR(); pr != nil {
 		desc, ready = m.bodies[bodyKey{pr.Body, detailW}]
 	}
-	detail := m.sty.renderDetail(m.selectedPR(), st, desc, ready, m.opts.LogPath, detailW, bodyH)
+	detail := m.sty.renderDetail(m.selectedPR(), st, desc, ready, m.opts.LogPath, time.Now(), detailW, bodyH)
 	body := lipgloss.JoinHorizontal(lipgloss.Top, list, m.sty.border.Render(sep), detail)
 	return lipgloss.JoinVertical(lipgloss.Left, top, body, bottom)
 }
