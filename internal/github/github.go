@@ -39,6 +39,7 @@ type PR struct {
 	Additions      int
 	Deletions      int
 	ChangedFiles   int
+	CreatedAt      time.Time // when the PR was opened; zero = unknown
 	UpdatedAt      time.Time
 	Labels         []string
 
@@ -112,7 +113,7 @@ const searchQuery = `query($q: String!, $first: Int!) {
     issueCount
     nodes {
       ... on PullRequest {
-        number state title url body isDraft updatedAt additions deletions changedFiles
+        number state title url body isDraft createdAt updatedAt additions deletions changedFiles
         baseRefName headRefName headRefOid reviewDecision
         viewerLatestReview { state submittedAt commit { oid } }
         timelineItems(itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT], last: 1) { nodes { ... on HeadRefForcePushedEvent { createdAt } } }
@@ -139,6 +140,7 @@ type prNode struct {
 	URL            string        `json:"url"`
 	Body           string        `json:"body"`
 	IsDraft        bool          `json:"isDraft"`
+	CreatedAt      time.Time     `json:"createdAt"`
 	UpdatedAt      time.Time     `json:"updatedAt"`
 	Additions      int           `json:"additions"`
 	Deletions      int           `json:"deletions"`
@@ -259,7 +261,7 @@ func toPR(n prNode) PR {
 		Author: "ghost", Body: n.Body, BaseRef: n.BaseRefName, HeadRef: n.HeadRefName,
 		HeadSHA: n.HeadRefOid, IsDraft: n.IsDraft, ReviewDecision: n.ReviewDecision,
 		Additions: n.Additions, Deletions: n.Deletions, ChangedFiles: n.ChangedFiles,
-		UpdatedAt: n.UpdatedAt,
+		CreatedAt: n.CreatedAt, UpdatedAt: n.UpdatedAt,
 	}
 	if n.Author != nil {
 		pr.Author = n.Author.Login
@@ -294,7 +296,7 @@ type PRDetail struct {
 const prQuery = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      number state title url body isDraft updatedAt additions deletions changedFiles
+      number state title url body isDraft createdAt updatedAt additions deletions changedFiles
       baseRefName headRefName headRefOid reviewDecision
       viewerLatestReview { state submittedAt commit { oid } }
       timelineItems(itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT], last: 1) { nodes { ... on HeadRefForcePushedEvent { createdAt } } }

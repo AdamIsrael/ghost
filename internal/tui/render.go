@@ -186,8 +186,9 @@ func reviewLabel(decision string) string {
 
 // renderDetail draws the selected PR. desc is its rendered description;
 // ready is false while it's still being rendered. logPath is where the full
-// audit messages are logged ("" = nowhere).
-func (sty styles) renderDetail(pr *github.PR, rs engine.PRState, desc []prbody.Line, ready bool, logPath string, width, height int) string {
+// audit messages are logged ("" = nowhere). now is the clock the PR's
+// opened/updated times are shown against.
+func (sty styles) renderDetail(pr *github.PR, rs engine.PRState, desc []prbody.Line, ready bool, logPath string, now time.Time, width, height int) string {
 	if pr == nil {
 		return block([]string{sty.muted.Render("No pull request selected")}, width, height)
 	}
@@ -200,11 +201,16 @@ func (sty styles) renderDetail(pr *github.PR, rs engine.PRState, desc []prbody.L
 		sty.heading.Render(fmt.Sprintf("%s#%d  %s", cleanLine(pr.Repo), pr.Number, cleanLine(pr.Title))),
 		fmt.Sprintf("by %s  %s %s  %d files", sty.info.Render("@"+cleanLine(pr.Author)),
 			sty.success.Render(fmt.Sprintf("+%d", pr.Additions)), sty.err.Render(fmt.Sprintf("−%d", pr.Deletions)), pr.ChangedFiles),
+	}
+	if line := prDates(*pr, now); line != "" {
+		ls = append(ls, sty.muted.Render(line))
+	}
+	ls = append(ls,
 		fmt.Sprintf("Status: %s   CI: %s   Review: %s", sty.status(st).Render(fmt.Sprintf("%s %s", st.Icon(), st)),
 			sty.ciStyled(pr.CIState), cleanLine(reviewLabel(pr.ReviewDecision))),
 		fmt.Sprintf("%s → %s  (%s)", cleanLine(pr.HeadRef), cleanLine(pr.BaseRef), sha),
 		sty.muted.Render(cleanLine(pr.URL)),
-	}
+	)
 	if line := sinceMyReview(*pr); line != "" {
 		ls = append(ls, sty.warning.Bold(true).Render(line))
 	}
@@ -352,6 +358,45 @@ func sinceMyReview(pr github.PR) string {
 		change = "Force-pushed"
 	}
 	return fmt.Sprintf("+ %s since your %s (%s %s, now at %.7s)", change, what, did, was, cleanLine(pr.HeadSHA))
+}
+
+// prDates says when the PR was opened and last updated, relative to now
+// ("Opened 12d ago (Nov 23)   Updated 3h ago"), or "" if neither is known.
+func prDates(pr github.PR, now time.Time) string {
+	var parts []string
+	if c := pr.CreatedAt; !c.IsZero() {
+		c = c.In(now.Location())
+		layout := "Jan 2"
+		if c.Year() != now.Year() {
+			layout = "Jan 2, 2006"
+		}
+		parts = append(parts, fmt.Sprintf("Opened %s (%s)", ago(c, now), c.Format(layout)))
+	}
+	if u := pr.UpdatedAt; !u.IsZero() {
+		parts = append(parts, "Updated "+ago(u, now))
+	}
+	return strings.Join(parts, "   ")
+}
+
+// ago is how long before now t was, in its largest whole unit ("3h ago").
+// A t after now (clock skew) is "just now".
+func ago(t, now time.Time) string {
+	d := now.Sub(t)
+	days := int(d.Hours() / 24)
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		return fmt.Sprintf("%dm ago", int(d.Minutes()))
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%dh ago", int(d.Hours()))
+	case days < 30:
+		return fmt.Sprintf("%dd ago", days)
+	case days < 365:
+		return fmt.Sprintf("%dmo ago", days/30)
+	default:
+		return fmt.Sprintf("%dy ago", days/365)
+	}
 }
 
 // homeRel shows a path under the home directory as ~/….

@@ -64,6 +64,7 @@ func TestSearchPRsParsesFields(t *testing.T) {
 		Author: "octocat", Body: "Retries transient errors.", BaseRef: "main", HeadRef: "retries",
 		HeadSHA: "abc1234def5678", ReviewDecision: "REVIEW_REQUIRED", CIState: "PENDING", State: "OPEN",
 		Additions: 120, Deletions: 30, ChangedFiles: 4,
+		CreatedAt:     time.Date(2026, 10, 1, 8, 0, 0, 0, time.UTC),
 		UpdatedAt:     time.Date(2026, 10, 9, 10, 0, 0, 0, time.UTC),
 		Labels:        []string{"ai-review", "bug"},
 		MyReviewState: "APPROVED", MyReviewSHA: "0ld0000c0mm1t",
@@ -160,6 +161,9 @@ func TestGetPR(t *testing.T) {
 	if d.Number != 7 || d.Title != "Fix parser" || d.HeadSHA != "deadbeef00" || d.CIState != "SUCCESS" || d.Author != "octocat" || d.State != "OPEN" {
 		t.Errorf("PR = %+v", d.PR)
 	}
+	if want := time.Date(2026, 10, 2, 8, 0, 0, 0, time.UTC); !d.CreatedAt.Equal(want) {
+		t.Errorf("CreatedAt = %v, want %v", d.CreatedAt, want)
+	}
 	if !reflect.DeepEqual(d.Labels, []string{"ai-review"}) {
 		t.Errorf("labels = %v", d.Labels)
 	}
@@ -218,6 +222,15 @@ func TestQueriesRequestLabels(t *testing.T) {
 	for name, q := range map[string]string{"search": searchQuery, "pr": prQuery} {
 		if !strings.Contains(q, "labels(first: 50) { nodes { name } }") {
 			t.Errorf("%s query does not fetch labels", name)
+		}
+	}
+}
+
+// #37: when the PR was opened, for the detail panel.
+func TestQueriesAskForCreatedAt(t *testing.T) {
+	for name, q := range map[string]string{"search": searchQuery, "pr": prQuery} {
+		if !strings.Contains(q, " createdAt updatedAt ") {
+			t.Errorf("%s query does not fetch createdAt", name)
 		}
 	}
 }
