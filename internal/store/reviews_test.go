@@ -241,6 +241,24 @@ func TestClaimNextConcurrentWithWrites(t *testing.T) {
 	}
 }
 
+func TestReviewThreadsRoundTrip(t *testing.T) {
+	s := openTest(t)
+	prID, _ := s.UpsertPR(pr(1, "a"))
+	s.EnqueueReview(prID, "a", "claude", false)
+	r, _ := s.ClaimNext()
+	r.State, r.Threads = Ready, `[{"id":"X"}]`
+	if err := s.SaveReview(r); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.LatestReview("o/r", 1)
+	if err != nil || got == nil {
+		t.Fatalf("latest = %v, %v", got, err)
+	}
+	if got.Threads != `[{"id":"X"}]` {
+		t.Errorf("threads = %q", got.Threads)
+	}
+}
+
 func TestApprovalFieldsRoundTrip(t *testing.T) {
 	s := openTest(t)
 	prID, _ := s.UpsertPR(pr(1, "a"))

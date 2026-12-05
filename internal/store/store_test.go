@@ -86,6 +86,35 @@ func TestOpenPathWithURIMetacharacters(t *testing.T) {
 	}
 }
 
+func TestMigrationAddsThreadsDefaultingToEmpty(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "ghost.db")
+	s, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prID, _ := s.UpsertPR(pr(1, "a"))
+	s.EnqueueReview(prID, "a", "claude", false)
+	if _, err := s.db.Exec(`ALTER TABLE reviews DROP COLUMN threads; PRAGMA user_version = 5`); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s, err = Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if v, _ := s.SchemaVersion(); v != len(migrations) {
+		t.Errorf("version = %d, want %d", v, len(migrations))
+	}
+	got, err := s.LatestReview("o/r", 1)
+	if err != nil || got == nil {
+		t.Fatalf("latest = %v, %v", got, err)
+	}
+	if got.Threads != "[]" {
+		t.Errorf("old row threads = %q, want []", got.Threads)
+	}
+}
+
 func TestOpenRejectsNewerSchema(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "ghost.db")
 	s, err := Open(p)

@@ -73,7 +73,7 @@ func TestMigrationFromVersion3KeepsData(t *testing.T) {
 		t.Fatal(err)
 	}
 	pr, _ := s.UpsertPR(github.PR{Repo: "o/r", Number: 9, HeadSHA: "a"})
-	if _, err := s.db.Exec(`DROP TABLE pr_labels; DROP TABLE manual_approvals; PRAGMA user_version = 3`); err != nil {
+	if _, err := s.db.Exec(`DROP TABLE pr_labels; DROP TABLE manual_approvals; ALTER TABLE reviews DROP COLUMN threads; PRAGMA user_version = 3`); err != nil {
 		t.Fatal(err)
 	}
 	s.Close()
