@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -472,5 +473,68 @@ func TestApprovalCustomMessage(t *testing.T) {
 	}
 	if want := "LGTM from claude at sha1\n" + approvalMarker(1); h.approvals[0] != want {
 		t.Errorf("body = %q, want %q", h.approvals[0], want)
+	}
+}
+
+func TestApprovalBlockers(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*config.Config)
+		setup  func(h *harness)
+		want   string // a reason that must be listed; "" = none at all
+	}{
+		{"all clear", nil, func(*harness) {}, ""},
+		{"auto-approve off still checks", func(c *config.Config) { c.AutoApprove.Enabled = false }, func(h *harness) { h.ci[1] = "PENDING" }, "CI is pending"},
+		{"CI pending", nil, func(h *harness) { h.ci[1] = "PENDING" }, "CI is pending"},
+		{"open blocking thread", nil, func(h *harness) { h.threads[1] = []github.OpenThread{{ID: "TH_x"}} }, "1 unresolved blocking threads"},
+		{"head moved", nil, func(h *harness) { h.heads[1] = "sha2" }, "superseded: PR head moved to sha2"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h := approvingHarness(t, c.mutate)
+			h.readyReview(t)
+			h.mu.Lock()
+			if h.ci == nil {
+				h.ci = map[int]string{}
+			}
+			if h.threads == nil {
+				h.threads = map[int][]github.OpenThread{}
+			}
+			c.setup(h)
+			h.mu.Unlock()
+			got, err := h.e.ApprovalBlockers(context.Background(), "o/r", 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.want == "" {
+				if got != nil {
+					t.Errorf("blockers = %q, want none", got)
+				}
+				return
+			}
+			if slices.Contains(got, "auto-approve is disabled") {
+				t.Errorf("blockers = %q: the user approves by hand, so auto-approve being off holds nothing", got)
+			}
+			if !slices.Contains(got, c.want) {
+				t.Errorf("blockers = %q, want %q among them", got, c.want)
+			}
+			if h.postCount() != 0 || h.approveCount() != 0 || h.approval(1) != "" {
+				t.Errorf("ApprovalBlockers changed something: posts %d approvals %d approval %q", h.postCount(), h.approveCount(), h.approval(1))
+			}
+		})
+	}
+}
+
+func TestApprovalBlockersErrors(t *testing.T) {
+	h := approvingHarness(t, nil)
+	if _, err := h.e.ApprovalBlockers(context.Background(), "o/r", 1); err == nil || err.Error() != "no review is waiting to be posted" {
+		t.Errorf("no review: err = %v", err)
+	}
+	h.readyReview(t)
+	h.mu.Lock()
+	h.getPRErr = errors.New("boom")
+	h.mu.Unlock()
+	if _, err := h.e.ApprovalBlockers(context.Background(), "o/r", 1); err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Errorf("GetPR error: err = %v", err)
 	}
 }

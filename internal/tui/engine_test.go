@@ -36,6 +36,8 @@ type fakeEngine struct {
 	snapCalls, stateCalls int
 	postEvents            []string // event passed to each PostPending
 	postOut               string   // outcome PostPending returns
+	blockers              []string // what ApprovalBlockers reports
+	blockersErr           error
 }
 
 func (f *fakeEngine) Approve(_ context.Context, repo string, n int) error {
@@ -54,6 +56,10 @@ func (f *fakeEngine) PRState(string, int) engine.PRState { f.stateCalls++; retur
 func (f *fakeEngine) Rereview(pr github.PR) error        { f.rereview = append(f.rereview, pr); return nil }
 func (f *fakeEngine) TogglePause() bool                  { f.paused = !f.paused; return f.paused }
 func (f *fakeEngine) Changes() <-chan struct{}           { return f.changes }
+func (f *fakeEngine) ApprovalBlockers(context.Context, string, int) ([]string, error) {
+	return f.blockers, f.blockersErr
+}
+
 func (f *fakeEngine) PostPending(_ context.Context, repo string, n int, event string) (string, error) {
 	f.posted = append(f.posted, repo)
 	f.postEvents = append(f.postEvents, event)

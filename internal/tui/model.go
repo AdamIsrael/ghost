@@ -53,6 +53,7 @@ type Engine interface {
 	PRState(repo string, number int) engine.PRState
 	Rereview(github.PR) error
 	PostPending(ctx context.Context, repo string, number int, event string) (string, error)
+	ApprovalBlockers(ctx context.Context, repo string, number int) ([]string, error)
 	TogglePause() bool
 	Changes() <-chan struct{}
 	Approve(ctx context.Context, repo string, number int) error

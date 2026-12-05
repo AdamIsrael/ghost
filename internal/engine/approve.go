@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/AdamIsrael/ghost/internal/agent"
+	"github.com/AdamIsrael/ghost/internal/config"
 	"github.com/AdamIsrael/ghost/internal/github"
 	"github.com/AdamIsrael/ghost/internal/policy"
 	"github.com/AdamIsrael/ghost/internal/poller"
@@ -17,6 +18,11 @@ import (
 func approvalMarker(id int64) string { return fmt.Sprintf("<!-- ghost-approval-id:%d -->", id) }
 
 func (e *Engine) decide(r *store.Review, pr github.PR) policy.Decision {
+	return e.decideWith(e.cfg.AutoApprove, r, pr)
+}
+
+// decideWith applies rules (normally the configured [auto_approve]) to r.
+func (e *Engine) decideWith(rules config.AutoApprove, r *store.Review, pr github.PR) policy.Decision {
 	var comments []agent.InlineComment
 	if err := json.Unmarshal([]byte(r.Comments), &comments); err != nil {
 		// Fail closed: unreadable comments could hide blocking ones.
@@ -31,7 +37,7 @@ func (e *Engine) decide(r *store.Review, pr github.PR) policy.Decision {
 	for _, t := range threads {
 		ratings[t.ID] = t.Severity
 	}
-	return policy.Evaluate(e.cfg.AutoApprove, policy.Input{PR: pr, Verdict: r.Verdict, Comments: comments, Ratings: ratings})
+	return policy.Evaluate(rules, policy.Input{PR: pr, Verdict: r.Verdict, Comments: comments, Ratings: ratings})
 }
 
 // blockedForApproval returns why r may not lead to an approval regardless of
@@ -48,6 +54,39 @@ func (e *Engine) blockedForApproval(r *store.Review) string {
 		return "Ghost already approved this commit"
 	}
 	return ""
+}
+
+// ApprovalBlockers lists why auto-approve wouldn't approve the PR's waiting
+// review now, using the same checks it does (whether or not auto-approve is
+// on): nil when nothing would hold it. It changes nothing. The user may
+// still approve over these when posting.
+func (e *Engine) ApprovalBlockers(ctx context.Context, repo string, number int) ([]string, error) {
+	r, err := e.d.Store.LatestReview(repo, number)
+	if err != nil {
+		return nil, err
+	}
+	if r == nil || (r.State != store.Ready && r.State != store.PostUnknown) {
+		return nil, errors.New("no review is waiting to be posted")
+	}
+	d, err := e.d.GetPR(ctx, repo, number)
+	if err != nil {
+		return nil, err
+	}
+	var why []string
+	if d.PR.HeadSHA != r.HeadSHA {
+		why = append(why, fmt.Sprintf("superseded: PR head moved to %.7s", d.PR.HeadSHA))
+	}
+	if b := e.blockedForApproval(r); b != "" {
+		why = append(why, b)
+	}
+	// The rules as if auto-approve were on: "disabled" says nothing about
+	// this PR, and the user is approving by hand.
+	rules := e.cfg.AutoApprove
+	rules.Enabled = true
+	if dec := e.decideWith(rules, r, d.PR); !dec.Eligible {
+		why = append(why, dec.Reasons...)
+	}
+	return why, nil
 }
 
 // evaluateApproval sets a posted review's approval state from the rules. pr
