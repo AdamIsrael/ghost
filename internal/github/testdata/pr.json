@@ -16,11 +16,57 @@
       "headRefName": "fix",
       "headRefOid": "deadbeef00",
       "reviewDecision": "REVIEW_REQUIRED",
-      "author": {"login": "octocat"},
-      "repository": {"nameWithOwner": "o/r"},
-      "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "SUCCESS"}}}]},
-      "labels": {"nodes": [{"name": "ai-review"}]},
-      "files": {"nodes": [{"path": "parser.go"}, {"path": "parser_test.go"}]}
+      "author": {
+        "login": "octocat"
+      },
+      "repository": {
+        "nameWithOwner": "o/r"
+      },
+      "commits": {
+        "nodes": [
+          {
+            "commit": {
+              "statusCheckRollup": {
+                "state": "SUCCESS"
+              }
+            }
+          }
+        ]
+      },
+      "labels": {
+        "nodes": [
+          {
+            "name": "ai-review"
+          }
+        ]
+      },
+      "files": {
+        "nodes": [
+          {
+            "path": "parser.go"
+          },
+          {
+            "path": "parser_test.go"
+          }
+        ]
+      },
+      "reviewThreads": {
+        "totalCount": 1,
+        "nodes": [
+          {
+            "id": "T1",
+            "isResolved": false,
+            "comments": {
+              "nodes": [
+                {
+                  "viewerDidAuthor": false,
+                  "body": "hm"
+                }
+              ]
+            }
+          }
+        ]
+      }
     }
   }
 }

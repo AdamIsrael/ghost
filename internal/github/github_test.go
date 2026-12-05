@@ -70,6 +70,7 @@ func TestSearchPRsParsesFields(t *testing.T) {
 		MyReviewState: "APPROVED", MyReviewSHA: "0ld0000c0mm1t",
 		MyReviewAt:    time.Date(2026, 10, 8, 9, 0, 0, 0, time.UTC),
 		ForcePushedAt: time.Date(2026, 10, 9, 9, 30, 0, 0, time.UTC),
+		OpenThreads:   []OpenThread{{ID: "T1"}, {ID: "T2", OwnNit: true}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("PR 0 =\n%+v\nwant\n%+v", got, want)
@@ -300,5 +301,21 @@ func TestForcePushedSinceMyReview(t *testing.T) {
 	pr.HeadSHA = "old" // pushed back to the commit you reviewed
 	if pr.ForcePushedSinceMyReview() || pr.NewSinceMyReview() {
 		t.Error("force-push back to the reviewed commit reported")
+	}
+}
+
+func TestQueriesAskForReviewThreads(t *testing.T) {
+	const want = "reviewThreads(first: 100) { totalCount nodes { id isResolved comments(first: 1) { nodes { viewerDidAuthor body } } } }"
+	for name, q := range map[string]string{"search": searchQuery, "pr": prQuery} {
+		if !strings.Contains(q, want) {
+			t.Errorf("%s query does not fetch review threads", name)
+		}
+	}
+}
+
+func TestSearchPRsFlagsTruncatedThreads(t *testing.T) {
+	prs, _, _ := New(&fakeGQL{fixture: "testdata/search.json"}).SearchPRs(context.Background(), "q", 50)
+	if prs[0].ThreadsTruncated || !prs[1].ThreadsTruncated || len(prs[1].OpenThreads) != 1 {
+		t.Errorf("truncated = %v/%v, threads = %+v", prs[0].ThreadsTruncated, prs[1].ThreadsTruncated, prs[1].OpenThreads)
 	}
 }

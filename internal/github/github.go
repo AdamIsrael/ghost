@@ -51,6 +51,11 @@ type PR struct {
 	MyReviewSHA   string
 	MyReviewAt    time.Time // when you submitted it
 	ForcePushedAt time.Time // the PR's latest force-push; zero = none
+
+	// OpenThreads are the PR's unresolved review threads (first 100 fetched);
+	// ThreadsTruncated means GitHub reports more threads than were fetched.
+	OpenThreads      []OpenThread
+	ThreadsTruncated bool
 }
 
 // NewSinceMyReview reports whether the PR's head moved (new commits or a
@@ -121,6 +126,7 @@ const searchQuery = `query($q: String!, $first: Int!) {
         repository { nameWithOwner }
         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
         labels(first: 50) { nodes { name } }
+        reviewThreads(first: 100) { totalCount nodes { id isResolved comments(first: 1) { nodes { viewerDidAuthor body } } } }
       }
     }
   }
@@ -175,6 +181,19 @@ type prNode struct {
 			Name string `json:"name"`
 		} `json:"nodes"`
 	} `json:"labels"`
+	ReviewThreads struct {
+		TotalCount int `json:"totalCount"`
+		Nodes      []struct {
+			ID         string `json:"id"`
+			IsResolved bool   `json:"isResolved"`
+			Comments   struct {
+				Nodes []struct {
+					ViewerDidAuthor bool   `json:"viewerDidAuthor"`
+					Body            string `json:"body"`
+				} `json:"nodes"`
+			} `json:"comments"`
+		} `json:"nodes"`
+	} `json:"reviewThreads"`
 }
 
 type myReviewNode struct {
@@ -284,6 +303,18 @@ func toPR(n prNode) PR {
 	for _, l := range n.Labels.Nodes {
 		pr.Labels = append(pr.Labels, l.Name)
 	}
+	pr.ThreadsTruncated = n.ReviewThreads.TotalCount > len(n.ReviewThreads.Nodes)
+	for _, t := range n.ReviewThreads.Nodes {
+		if t.IsResolved {
+			continue
+		}
+		ot := OpenThread{ID: t.ID}
+		if len(t.Comments.Nodes) > 0 {
+			c := t.Comments.Nodes[0]
+			ot.OwnNit = c.ViewerDidAuthor && strings.HasPrefix(c.Body, nitPrefix)
+		}
+		pr.OpenThreads = append(pr.OpenThreads, ot)
+	}
 	return pr
 }
 
@@ -304,6 +335,7 @@ const prQuery = `query($owner: String!, $name: String!, $number: Int!) {
       repository { nameWithOwner }
       commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
       labels(first: 50) { nodes { name } }
+      reviewThreads(first: 100) { totalCount nodes { id isResolved comments(first: 1) { nodes { viewerDidAuthor body } } } }
       files(first: 100) { nodes { path } }
     }
   }

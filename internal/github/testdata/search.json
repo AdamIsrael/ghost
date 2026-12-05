@@ -18,12 +18,88 @@
         "headRefName": "retries",
         "headRefOid": "abc1234def5678",
         "reviewDecision": "REVIEW_REQUIRED",
-        "viewerLatestReview": {"state": "APPROVED", "submittedAt": "2026-10-08T09:00:00Z", "commit": {"oid": "0ld0000c0mm1t"}},
-        "timelineItems": {"nodes": [{"createdAt": "2026-10-09T09:30:00Z"}]},
-        "author": {"login": "octocat"},
-        "repository": {"nameWithOwner": "o/r"},
-        "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "PENDING"}}}]},
-        "labels": {"nodes": [{"name": "ai-review"}, {"name": "bug"}]}
+        "viewerLatestReview": {
+          "state": "APPROVED",
+          "submittedAt": "2026-10-08T09:00:00Z",
+          "commit": {
+            "oid": "0ld0000c0mm1t"
+          }
+        },
+        "timelineItems": {
+          "nodes": [
+            {
+              "createdAt": "2026-10-09T09:30:00Z"
+            }
+          ]
+        },
+        "author": {
+          "login": "octocat"
+        },
+        "repository": {
+          "nameWithOwner": "o/r"
+        },
+        "commits": {
+          "nodes": [
+            {
+              "commit": {
+                "statusCheckRollup": {
+                  "state": "PENDING"
+                }
+              }
+            }
+          ]
+        },
+        "labels": {
+          "nodes": [
+            {
+              "name": "ai-review"
+            },
+            {
+              "name": "bug"
+            }
+          ]
+        },
+        "reviewThreads": {
+          "totalCount": 3,
+          "nodes": [
+            {
+              "id": "T1",
+              "isResolved": false,
+              "comments": {
+                "nodes": [
+                  {
+                    "viewerDidAuthor": false,
+                    "body": "please fix"
+                  }
+                ]
+              }
+            },
+            {
+              "id": "T2",
+              "isResolved": false,
+              "comments": {
+                "nodes": [
+                  {
+                    "viewerDidAuthor": true,
+                    "body": "**Nit:** rename"
+                  }
+                ]
+              }
+            },
+            {
+              "id": "T3",
+              "isResolved": true,
+              "comments": {
+                "nodes": [
+                  {
+                    "viewerDidAuthor": false,
+                    "body": "done"
+                  }
+                ]
+              }
+            }
+          ]
+        }
       },
       {},
       {
@@ -41,8 +117,35 @@
         "headRefOid": "fff0000",
         "reviewDecision": null,
         "author": null,
-        "repository": {"nameWithOwner": "o/r"},
-        "commits": {"nodes": [{"commit": {"statusCheckRollup": null}}]}
+        "repository": {
+          "nameWithOwner": "o/r"
+        },
+        "commits": {
+          "nodes": [
+            {
+              "commit": {
+                "statusCheckRollup": null
+              }
+            }
+          ]
+        },
+        "reviewThreads": {
+          "totalCount": 101,
+          "nodes": [
+            {
+              "id": "T9",
+              "isResolved": false,
+              "comments": {
+                "nodes": [
+                  {
+                    "viewerDidAuthor": false,
+                    "body": "x"
+                  }
+                ]
+              }
+            }
+          ]
+        }
       }
     ]
   }
