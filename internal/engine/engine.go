@@ -417,11 +417,9 @@ func (e *Engine) review(ctx context.Context, r *store.Review) error {
 		return err
 	}
 	verdict, note := enforceVerdict(string(res.Verdict), ratings)
-	summary := res.Summary
-	if note != "" {
-		summary = strings.TrimRight(summary, "\n") + "\n\n" + note
-	}
-	r.Verdict, r.Summary, r.Comments, r.Threads = verdict, summary, string(comments), string(rated)
+	// The note explains a request for changes, so post adds it only when the
+	// review goes up as one.
+	r.Verdict, r.Summary, r.VerdictNote, r.Comments, r.Threads = verdict, res.Summary, note, string(comments), string(rated)
 	auditVerdict := func() {
 		if note != "" {
 			e.audit(r.PRID, r.ID, "verdict changed", fmt.Sprintf("agent said %s, now %s: %s", res.Verdict, verdict, note))
@@ -440,7 +438,7 @@ func (e *Engine) review(ctx context.Context, r *store.Review) error {
 	auditVerdict()
 	e.audit(r.PRID, r.ID, "reviewed", fmt.Sprintf("%s, %d comments, $%.2f", verdict, len(res.Comments), res.CostUSD))
 	if e.cfg.PostMode == "auto" {
-		_ = e.post(ctx, r) // a failed post leaves it ready; audited by post
+		_, _ = e.post(ctx, r, "") // a failed post leaves it ready; audited by post
 		return nil
 	}
 	e.audit(r.PRID, r.ID, "ready to post", "press P to post it")

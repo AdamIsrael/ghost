@@ -52,7 +52,7 @@ type Engine interface {
 	Snapshot() engine.Snapshot
 	PRState(repo string, number int) engine.PRState
 	Rereview(github.PR) error
-	PostPending(ctx context.Context, repo string, number int) error
+	PostPending(ctx context.Context, repo string, number int, event string) (string, error)
 	TogglePause() bool
 	Changes() <-chan struct{}
 	Approve(ctx context.Context, repo string, number int) error
@@ -411,7 +411,8 @@ func (m Model) handleKey(k string) (tea.Model, tea.Cmd) {
 		}
 		e, repo, n := m.opts.Engine, pr.Repo, pr.Number
 		return m, func() tea.Msg {
-			return engineDoneMsg{what: "post", pr: fmt.Sprintf("%s#%d", repo, n), err: e.PostPending(context.Background(), repo, n)}
+			_, err := e.PostPending(context.Background(), repo, n, "")
+			return engineDoneMsg{what: "post", pr: fmt.Sprintf("%s#%d", repo, n), err: err}
 		}
 	case "p":
 		if m.opts.Engine != nil {

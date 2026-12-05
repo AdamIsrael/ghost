@@ -22,7 +22,7 @@ func TestPostPending(t *testing.T) {
 	h.start()
 	h.poll("Team", ghPR(1, "sha1"))
 	waitFor(t, "ready", func() bool { return h.state(1) == store.Ready })
-	if err := h.e.PostPending(context.Background(), "o/r", 1); err != nil {
+	if err := h.postPending(1); err != nil {
 		t.Fatal(err)
 	}
 	if h.state(1) != store.Posted || h.postCount() != 1 {
@@ -42,7 +42,7 @@ func TestPostPending(t *testing.T) {
 
 func TestPostPendingRequiresReadyReview(t *testing.T) {
 	h := newHarness(t, nil)
-	if err := h.e.PostPending(context.Background(), "o/r", 1); err == nil {
+	if err := h.postPending(1); err == nil {
 		t.Error("want error when nothing is pending")
 	}
 }
@@ -55,7 +55,7 @@ func TestPostFailureKeepsReady(t *testing.T) {
 	h.start()
 	h.poll("Team", ghPR(1, "sha1"))
 	waitFor(t, "ready", func() bool { return h.state(1) == store.Ready })
-	if err := h.e.PostPending(context.Background(), "o/r", 1); err == nil {
+	if err := h.postPending(1); err == nil {
 		t.Fatal("want post error")
 	}
 	if h.state(1) != store.Ready || !strings.Contains(kinds(h.e.PRState("o/r", 1).Audit), "post failed") {
@@ -64,7 +64,7 @@ func TestPostFailureKeepsReady(t *testing.T) {
 	h.mu.Lock()
 	h.postFn = nil
 	h.mu.Unlock()
-	if err := h.e.PostPending(context.Background(), "o/r", 1); err != nil || h.state(1) != store.Posted {
+	if err := h.postPending(1); err != nil || h.state(1) != store.Posted {
 		t.Fatalf("retry: %v state %s", err, h.state(1))
 	}
 }
@@ -77,7 +77,7 @@ func TestPostAuditMentionsFallbacks(t *testing.T) {
 	h.start()
 	h.poll("Team", ghPR(1, "sha1"))
 	waitFor(t, "ready", func() bool { return h.state(1) == store.Ready })
-	h.e.PostPending(context.Background(), "o/r", 1)
+	h.postPending(1)
 	evs := h.e.PRState("o/r", 1).Audit
 	msg := evs[len(evs)-1].Message
 	if !strings.Contains(msg, "folded") || !strings.Contains(msg, "as a comment") {
@@ -105,7 +105,7 @@ func TestAutoModeNeverPostsBlocked(t *testing.T) {
 	if h.postCount() != 0 {
 		t.Fatal("blocked review was posted")
 	}
-	if err := h.e.PostPending(context.Background(), "o/r", 1); err == nil || h.postCount() != 0 {
+	if err := h.postPending(1); err == nil || h.postCount() != 0 {
 		t.Fatal("blocked review must not be postable")
 	}
 }
@@ -145,7 +145,7 @@ func TestPostPendingTwiceConcurrentlyPostsOnce(t *testing.T) {
 	errs := make([]error, 2)
 	for i := range errs {
 		wg.Add(1)
-		go func(i int) { defer wg.Done(); errs[i] = h.e.PostPending(context.Background(), "o/r", 1) }(i)
+		go func(i int) { defer wg.Done(); errs[i] = h.postPending(1) }(i)
 	}
 	waitFor(t, "one post in flight", func() bool { return h.postCount() == 1 })
 	close(release)
@@ -166,7 +166,7 @@ func TestUncertainPostChecksGitHubBeforeRetry(t *testing.T) {
 	h.start()
 	h.poll("Team", ghPR(1, "sha1"))
 	h.waitAudit(t, 1, "ready to post")
-	if err := h.e.PostPending(context.Background(), "o/r", 1); err == nil {
+	if err := h.postPending(1); err == nil {
 		t.Fatal("want error")
 	}
 	if h.state(1) != store.PostUnknown {
@@ -176,7 +176,7 @@ func TestUncertainPostChecksGitHubBeforeRetry(t *testing.T) {
 	h.onGH = true // it did reach GitHub
 	h.postFn = nil
 	h.mu.Unlock()
-	if err := h.e.PostPending(context.Background(), "o/r", 1); err != nil {
+	if err := h.postPending(1); err != nil {
 		t.Fatal(err)
 	}
 	if h.state(1) != store.Posted || h.postCount() != 1 {
@@ -192,11 +192,11 @@ func TestUncertainPostRetriesWhenNotOnGitHub(t *testing.T) {
 	h.start()
 	h.poll("Team", ghPR(1, "sha1"))
 	h.waitAudit(t, 1, "ready to post")
-	h.e.PostPending(context.Background(), "o/r", 1)
+	h.postPending(1)
 	h.mu.Lock()
 	h.postFn = nil
 	h.mu.Unlock()
-	if err := h.e.PostPending(context.Background(), "o/r", 1); err != nil || h.state(1) != store.Posted || h.postCount() != 2 {
+	if err := h.postPending(1); err != nil || h.state(1) != store.Posted || h.postCount() != 2 {
 		t.Fatalf("err %v state %s posts %d", err, h.state(1), h.postCount())
 	}
 }
@@ -232,7 +232,7 @@ func TestPostCustomFooter(t *testing.T) {
 	h.start()
 	h.poll("Team", ghPR(1, "0123456789"))
 	waitFor(t, "ready", func() bool { return h.state(1) == store.Ready })
-	if err := h.e.PostPending(context.Background(), "o/r", 1); err != nil {
+	if err := h.postPending(1); err != nil {
 		t.Fatal(err)
 	}
 	want := "Needs a nil check.\n\n<sub>claude (m1) · o/r#1 · 0123456</sub>\n" + marker(1)
@@ -262,7 +262,7 @@ func TestCommentsOutsideDiffAreListedInBody(t *testing.T) {
 	h.start()
 	h.poll("Team", ghPR(1, "sha1"))
 	h.waitAudit(t, 1, "ready to post")
-	if err := h.e.PostPending(context.Background(), "o/r", 1); err != nil {
+	if err := h.postPending(1); err != nil {
 		t.Fatal(err)
 	}
 	p := h.postAt(0)
@@ -286,7 +286,7 @@ func TestAgentCannotForceOutsideDiff(t *testing.T) {
 	h.start()
 	h.poll("Team", ghPR(1, "sha1"))
 	h.waitAudit(t, 1, "ready to post")
-	h.e.PostPending(context.Background(), "o/r", 1)
+	h.postPending(1)
 	if p := h.postAt(0); len(p.Comments) != 1 || len(p.Unattached) != 0 {
 		t.Errorf("Ghost's own diff check must decide: inline %d unattached %d", len(p.Comments), len(p.Unattached))
 	}
@@ -297,7 +297,7 @@ func TestUnreadableDiffKeepsCommentsInline(t *testing.T) {
 	h.start()
 	h.poll("Team", ghPR(1, "sha1"))
 	h.waitAudit(t, 1, "ready to post")
-	h.e.PostPending(context.Background(), "o/r", 1)
+	h.postPending(1)
 	if p := h.postAt(0); len(p.Comments) != 1 || len(p.Unattached) != 0 {
 		t.Errorf("without a diff, comments stay inline (GitHub decides): inline %d unattached %d", len(p.Comments), len(p.Unattached))
 	}
@@ -311,7 +311,7 @@ func TestFoldReasonIsAudited(t *testing.T) {
 	h.start()
 	h.poll("Team", ghPR(1, "sha1"))
 	h.waitAudit(t, 1, "ready to post")
-	h.e.PostPending(context.Background(), "o/r", 1)
+	h.postPending(1)
 	evs := h.e.PRState("o/r", 1).Audit
 	if msg := evs[len(evs)-1].Message; !strings.Contains(msg, "GitHub: Pull request review thread line must be part of the diff") {
 		t.Errorf("posted audit = %q", msg)
@@ -337,7 +337,7 @@ func TestTransientPostIsRetried(t *testing.T) {
 	h.start()
 	h.poll("Team", ghPR(1, "sha1"))
 	h.waitAudit(t, 1, "ready to post")
-	if err := h.e.PostPending(context.Background(), "o/r", 1); err != nil {
+	if err := h.postPending(1); err != nil {
 		t.Fatal(err)
 	}
 	if h.state(1) != store.Posted || h.postCount() != 2 || h.hasRevCallCount() != 1 {
@@ -351,7 +351,7 @@ func TestTransientPostThatReachedGitHubIsNotReposted(t *testing.T) {
 	h.start()
 	h.poll("Team", ghPR(1, "sha1"))
 	h.waitAudit(t, 1, "ready to post")
-	if err := h.e.PostPending(context.Background(), "o/r", 1); err != nil {
+	if err := h.postPending(1); err != nil {
 		t.Fatal(err)
 	}
 	if h.state(1) != store.Posted || h.postCount() != 1 {
@@ -364,7 +364,7 @@ func TestTransientPostGivesUp(t *testing.T) {
 	h.start()
 	h.poll("Team", ghPR(1, "sha1"))
 	h.waitAudit(t, 1, "ready to post")
-	if err := h.e.PostPending(context.Background(), "o/r", 1); err == nil {
+	if err := h.postPending(1); err == nil {
 		t.Fatal("want an error after the retries")
 	}
 	if h.state(1) != store.PostUnknown || h.postCount() != 3 {
@@ -381,7 +381,7 @@ func TestClientErrorIsNotRetried(t *testing.T) {
 	h.start()
 	h.poll("Team", ghPR(1, "sha1"))
 	h.waitAudit(t, 1, "ready to post")
-	h.e.PostPending(context.Background(), "o/r", 1)
+	h.postPending(1)
 	if h.postCount() != 1 || h.state(1) != store.Ready {
 		t.Errorf("posts %d state %s", h.postCount(), h.state(1))
 	}
@@ -393,7 +393,7 @@ func TestTransientPostFoundOnGitHubSaysSo(t *testing.T) {
 	h.start()
 	h.poll("Team", ghPR(1, "sha1"))
 	h.waitAudit(t, 1, "ready to post")
-	h.e.PostPending(context.Background(), "o/r", 1)
+	h.postPending(1)
 	evs := h.e.PRState("o/r", 1).Audit
 	if msg := evs[len(evs)-1].Message; !strings.Contains(msg, "found on GitHub after a failed response") {
 		t.Errorf("posted audit = %q", msg)
@@ -413,7 +413,7 @@ func TestDiffIsReadBeforeTheAgentRuns(t *testing.T) {
 	h.start()
 	h.poll("Team", ghPR(1, "sha1"))
 	h.waitAudit(t, 1, "ready to post")
-	h.e.PostPending(context.Background(), "o/r", 1)
+	h.postPending(1)
 	if p := h.postAt(0); len(p.Comments) != 1 || len(p.Unattached) != 0 {
 		t.Errorf("the diff read after the agent ran: inline %d unattached %d", len(p.Comments), len(p.Unattached))
 	}
@@ -592,7 +592,7 @@ func TestPostRepliesOncePerThread(t *testing.T) {
 		}
 		return marked, nil
 	})
-	if err := h.e.PostPending(context.Background(), "o/r", 1); err != nil {
+	if err := h.postPending(1); err != nil {
 		t.Fatal(err)
 	}
 	// A second review of the same thread, posted after the marker appeared.
@@ -600,7 +600,7 @@ func TestPostRepliesOncePerThread(t *testing.T) {
 	r2 := *r
 	r2.State = store.Ready
 	h.e.save(&r2)
-	if err := h.e.post(context.Background(), &r2); err != nil {
+	if _, err := h.e.post(context.Background(), &r2, ""); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
@@ -617,7 +617,7 @@ func TestPostRepliesSkipsResolved(t *testing.T) {
 		}
 		return nil, nil // resolved by the time we post
 	})
-	if err := h.e.PostPending(context.Background(), "o/r", 1); err != nil {
+	if err := h.postPending(1); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
@@ -636,7 +636,7 @@ func TestPostRepliesSkipsThreadWithUnreadComments(t *testing.T) {
 		return ts, nil
 	}
 	h, replies, mu := replyHarness(t, agent.StillThere, "yes", long)
-	if err := h.e.PostPending(context.Background(), "o/r", 1); err != nil {
+	if err := h.postPending(1); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
@@ -656,7 +656,7 @@ func TestPostRepliesSkipsThreadWithUnreadComments(t *testing.T) {
 func TestPostRepliesSkipsSecret(t *testing.T) {
 	h, replies, mu := replyHarness(t, agent.LooksFixed, "key AKIA"+strings.Repeat("Q", 16),
 		func(int) ([]github.ReviewThread, error) { return oneThread(), nil })
-	if err := h.e.PostPending(context.Background(), "o/r", 1); err != nil {
+	if err := h.postPending(1); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
@@ -676,7 +676,7 @@ func TestPostRepliesSkipsSecret(t *testing.T) {
 func TestReplyFailureDoesNotFailReview(t *testing.T) {
 	h, _, _ := replyHarness(t, agent.StillThere, "yes", func(int) ([]github.ReviewThread, error) { return oneThread(), nil })
 	h.e.d.ReplyToThread = func(context.Context, string, int, int64, string) error { return errors.New("boom") }
-	if err := h.e.PostPending(context.Background(), "o/r", 1); err != nil {
+	if err := h.postPending(1); err != nil {
 		t.Fatal(err)
 	}
 	if h.state(1) != store.Posted {
@@ -693,7 +693,7 @@ func TestReplyFailureDoesNotFailReview(t *testing.T) {
 
 func TestPostRepliesSetsReplied(t *testing.T) {
 	h, replies, mu := replyHarness(t, agent.StillThere, "yes", func(int) ([]github.ReviewThread, error) { return oneThread(), nil })
-	if err := h.e.PostPending(context.Background(), "o/r", 1); err != nil {
+	if err := h.postPending(1); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
@@ -712,7 +712,7 @@ func TestPostRepliesRefetchFailureSendsNothing(t *testing.T) {
 		}
 		return nil, errors.New("down")
 	})
-	if err := h.e.PostPending(context.Background(), "o/r", 1); err != nil {
+	if err := h.postPending(1); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()

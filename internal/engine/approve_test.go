@@ -41,7 +41,7 @@ func (h *harness) postedReview(t *testing.T) {
 	h.start()
 	h.poll("Team", ghPR(1, "sha1"))
 	h.waitAudit(t, 1, "ready to post")
-	if err := h.e.PostPending(context.Background(), "o/r", 1); err != nil {
+	if err := h.postPending(1); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -252,7 +252,7 @@ func TestSameCommitNotApprovedTwice(t *testing.T) {
 	}
 	h.waitAudit(t, 1, "ready to post")
 	waitFor(t, "second review ready", func() bool { return h.state(1) == store.Ready })
-	if err := h.e.PostPending(context.Background(), "o/r", 1); err != nil {
+	if err := h.postPending(1); err != nil {
 		t.Fatal(err)
 	}
 	if h.approval(1) == store.ApprovalPending {
@@ -446,7 +446,7 @@ func TestPostFromTUIIsTrackedByEngineShutdown(t *testing.T) {
 		return github.PostResult{}, pctx.Err()
 	}
 	postDone := make(chan struct{})
-	go func() { h.e.PostPending(context.Background(), "o/r", 1); close(postDone) }()
+	go func() { h.postPending(1); close(postDone) }()
 	<-started
 	cancel()
 	select {
