@@ -259,6 +259,25 @@ func TestReviewThreadsRoundTrip(t *testing.T) {
 	}
 }
 
+func TestReviewPostEventAndVerdictNoteRoundTrip(t *testing.T) {
+	s := openTest(t)
+	prID, _ := s.UpsertPR(pr(1, "a"))
+	s.EnqueueReview(prID, "a", "claude", false)
+	r, _ := s.ClaimNext()
+	note := "Changes requested because 1 open thread is still unresolved: a.go:3."
+	r.State, r.PostEvent, r.VerdictNote = Ready, "APPROVE", note
+	if err := s.SaveReview(r); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.LatestReview("o/r", 1)
+	if err != nil || got == nil {
+		t.Fatalf("latest = %v, %v", got, err)
+	}
+	if got.PostEvent != "APPROVE" || got.VerdictNote != note {
+		t.Errorf("post event = %q, verdict note = %q", got.PostEvent, got.VerdictNote)
+	}
+}
+
 func TestApprovalFieldsRoundTrip(t *testing.T) {
 	s := openTest(t)
 	prID, _ := s.UpsertPR(pr(1, "a"))

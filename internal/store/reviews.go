@@ -54,6 +54,8 @@ type Review struct {
 	Summary      string
 	Comments     string // JSON array of agent.InlineComment
 	Threads      string // JSON array of per-thread ratings
+	VerdictNote  string // why Ghost asked for changes over the agent's verdict; "" = none
+	PostEvent    string // the review type it was (or is being) posted as; "" = not yet
 	Error        string
 	CostUSD      float64
 	Approval     string
@@ -118,13 +120,13 @@ func (s *Store) EnqueueReview(prID int64, headSHA, agentName string, force bool)
 }
 
 const reviewCols = `r.id, r.pr_id, p.repo, p.number, r.head_sha, r.agent, r.state, r.prompt, r.verdict,
-	r.summary, r.comments, r.threads, r.error, r.cost_usd, r.created_at, COALESCE(r.finished_at, ''), r.approval, r.approval_note`
+	r.summary, r.comments, r.threads, r.verdict_note, r.post_event, r.error, r.cost_usd, r.created_at, COALESCE(r.finished_at, ''), r.approval, r.approval_note`
 
 func scanReview(row interface{ Scan(...any) error }) (*Review, error) {
 	var r Review
 	var created, finished string
 	err := row.Scan(&r.ID, &r.PRID, &r.Repo, &r.Number, &r.HeadSHA, &r.Agent, &r.State, &r.Prompt, &r.Verdict,
-		&r.Summary, &r.Comments, &r.Threads, &r.Error, &r.CostUSD, &created, &finished, &r.Approval, &r.ApprovalNote)
+		&r.Summary, &r.Comments, &r.Threads, &r.VerdictNote, &r.PostEvent, &r.Error, &r.CostUSD, &created, &finished, &r.Approval, &r.ApprovalNote)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -175,8 +177,8 @@ func (s *Store) SaveReview(r *Review) error {
 		r.Threads = "[]"
 	}
 	_, err := s.db.Exec(`UPDATE reviews SET state = ?, prompt = ?, verdict = ?, summary = ?, comments = ?,
-		threads = ?, error = ?, cost_usd = ?, finished_at = ? WHERE id = ?`,
-		r.State, r.Prompt, r.Verdict, r.Summary, r.Comments, r.Threads, r.Error, r.CostUSD, finished, r.ID)
+		threads = ?, verdict_note = ?, post_event = ?, error = ?, cost_usd = ?, finished_at = ? WHERE id = ?`,
+		r.State, r.Prompt, r.Verdict, r.Summary, r.Comments, r.Threads, r.VerdictNote, r.PostEvent, r.Error, r.CostUSD, finished, r.ID)
 	return err
 }
 
