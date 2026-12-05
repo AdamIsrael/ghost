@@ -77,7 +77,13 @@ func Evaluate(c config.AutoApprove, in Input) Decision {
 	if c.NoBlockingComments {
 		n := 0
 		for _, t := range in.PR.OpenThreads {
-			if !t.OwnNit && in.Ratings[t.ID] != "nit" {
+			// An explicit rating wins; OwnNit only stands in for a missing one.
+			switch r, rated := in.Ratings[t.ID]; {
+			case rated:
+				if r == "blocking" {
+					n++
+				}
+			case !t.OwnNit:
 				n++
 			}
 		}
