@@ -3,7 +3,10 @@ package github
 import (
 	"context"
 	"reflect"
+	"strings"
 	"testing"
+
+	"github.com/cli/go-gh/v2/pkg/api"
 )
 
 func TestGetReviewThreads(t *testing.T) {
@@ -36,5 +39,13 @@ func TestReplyToThread(t *testing.T) {
 	if len(f.calls) != 1 || f.calls[0].method != "POST" || f.calls[0].path != "repos/o/r/pulls/7/comments/1234567890123/replies" ||
 		f.calls[0].raw != `{"body":"Fixed."}` {
 		t.Errorf("calls = %+v", f.calls)
+	}
+}
+
+func TestReplyToThreadPostsOnceAndReturnsError(t *testing.T) {
+	f := &fakeREST{errs: []error{&api.HTTPError{StatusCode: 502, Message: "Bad Gateway"}}}
+	err := New(nil).WithREST(f).ReplyToThread(context.Background(), "o/r", 7, 5, "Fixed.")
+	if err == nil || !strings.Contains(err.Error(), "reply to thread") || len(f.calls) != 1 {
+		t.Errorf("err = %v, calls = %d; want one attempt and an error", err, len(f.calls))
 	}
 }

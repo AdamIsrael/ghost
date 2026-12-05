@@ -121,8 +121,7 @@ func (c *Client) GetReviewThreads(ctx context.Context, repo string, number int) 
 // ReplyToThread replies to the review thread whose first comment is commentID.
 func (c *Client) ReplyToThread(ctx context.Context, repo string, number int, commentID int64, body string) error {
 	path := fmt.Sprintf("repos/%s/pulls/%d/comments/%d/replies", repo, number, commentID)
-	err := c.retry(ctx, func() error { return c.post(ctx, path, map[string]string{"body": body}) })
-	if err != nil {
+	if err := c.post(ctx, path, map[string]string{"body": body}); err != nil {
 		return fmt.Errorf("reply to thread: %w", err)
 	}
 	return nil
