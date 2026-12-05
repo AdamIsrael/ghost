@@ -61,6 +61,7 @@ func (e *Engine) post(ctx context.Context, r *store.Review) error {
 			r.State = store.Posted
 			e.save(r)
 			e.audit(r.PRID, r.ID, "posted", "found on GitHub from the earlier attempt; not posted again")
+			e.postReplies(ctx, r)
 			e.evaluateApproval(ctx, r, nil)
 			return nil
 		}
@@ -122,6 +123,7 @@ func (e *Engine) post(ctx context.Context, r *store.Review) error {
 	e.save(r)
 	if found {
 		e.audit(r.PRID, r.ID, "posted", "found on GitHub after a failed response; not posted again")
+		e.postReplies(ctx, r)
 		e.evaluateApproval(ctx, r, nil)
 		return nil
 	}
@@ -141,6 +143,7 @@ func (e *Engine) post(ctx context.Context, r *store.Review) error {
 		msg += "; posted as a comment (GitHub rejected the review event)"
 	}
 	e.audit(r.PRID, r.ID, "posted", msg)
+	e.postReplies(ctx, r)
 	e.evaluateApproval(ctx, r, nil)
 	return nil
 }

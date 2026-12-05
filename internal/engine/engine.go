@@ -25,17 +25,18 @@ import (
 )
 
 type Deps struct {
-	Store       *store.Store
-	GetPR       func(ctx context.Context, repo string, number int) (github.PRDetail, error)
-	GetThreads  func(ctx context.Context, repo string, number int) ([]github.ReviewThread, bool, error)
-	Checkout    func(ctx context.Context, repo string, number int, baseRef, headSHA string) (workspace.Workspace, func(), error)
-	NewReviewer func(name string, a config.Agent) (agent.Reviewer, error)
-	PostReview  func(ctx context.Context, repo string, number int, p github.ReviewPost) (github.PostResult, error)
-	HasReview   func(ctx context.Context, repo string, number int, marker string) (bool, error)
-	Approve     func(ctx context.Context, repo string, number int, commitID, body string) error
-	AddLabel    func(ctx context.Context, repo string, number int, label string) error
-	Now         func() time.Time
-	Log         *slog.Logger // receives every audit event; nil = discard
+	Store         *store.Store
+	GetPR         func(ctx context.Context, repo string, number int) (github.PRDetail, error)
+	GetThreads    func(ctx context.Context, repo string, number int) ([]github.ReviewThread, bool, error)
+	ReplyToThread func(ctx context.Context, repo string, number int, commentID int64, body string) error
+	Checkout      func(ctx context.Context, repo string, number int, baseRef, headSHA string) (workspace.Workspace, func(), error)
+	NewReviewer   func(name string, a config.Agent) (agent.Reviewer, error)
+	PostReview    func(ctx context.Context, repo string, number int, p github.ReviewPost) (github.PostResult, error)
+	HasReview     func(ctx context.Context, repo string, number int, marker string) (bool, error)
+	Approve       func(ctx context.Context, repo string, number int, commitID, body string) error
+	AddLabel      func(ctx context.Context, repo string, number int, label string) error
+	Now           func() time.Time
+	Log           *slog.Logger // receives every audit event; nil = discard
 	// Refresh asks for the PR lists to be fetched again now; it must not
 	// block. Called after Ghost posts a review or an approval, so the lists
 	// show the PR's new state without waiting for the next poll. nil = off.

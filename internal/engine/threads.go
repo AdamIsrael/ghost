@@ -1,12 +1,16 @@
 package engine
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
 
 	"github.com/AdamIsrael/ghost/internal/agent"
 	"github.com/AdamIsrael/ghost/internal/github"
+	"github.com/AdamIsrael/ghost/internal/secrets"
+	"github.com/AdamIsrael/ghost/internal/store"
 )
 
 // ThreadRating is the agent's rating of one open review thread, joined to
@@ -116,4 +120,93 @@ func enforceVerdict(verdict string, rs []ThreadRating) (string, string) {
 		return string(agent.RequestChanges), fmt.Sprintf("Changes requested because 1 open thread is still unresolved: %s.", where[0])
 	}
 	return string(agent.RequestChanges), fmt.Sprintf("Changes requested because %d open threads are still unresolved: %s.", len(where), strings.Join(where, ", "))
+}
+
+func replyMarker(id string) string { return "<!-- ghost-thread-reply:" + id + " -->" }
+
+// replyText is the reply to post on t's thread, or "" when none is due:
+// "still there" confirms someone else's thread (never the user's own), and
+// "looks fixed" is allowed on any. not_an_issue never reaches GitHub.
+func replyText(t ThreadRating, headSHA string) string {
+	switch t.Status {
+	case agent.StillThere:
+		if t.Mine {
+			return ""
+		}
+		return "I've also confirmed this issue.\n" + replyMarker(t.ID)
+	case agent.LooksFixed:
+		if len(headSHA) > 7 {
+			headSHA = headSHA[:7]
+		}
+		return fmt.Sprintf("This looks fixed as of %s: %s\n%s", headSHA, t.Reason, replyMarker(t.ID))
+	}
+	return ""
+}
+
+// postReplies replies in the open threads the review confirmed or found
+// fixed. It runs after the review is Posted and never fails it: problems go
+// to the audit log. The threads are fetched again so it only replies where a
+// thread is still open and doesn't already carry Ghost's reply marker; if
+// that fetch fails it sends nothing.
+func (e *Engine) postReplies(ctx context.Context, r *store.Review) {
+	if e.d.GetThreads == nil || e.d.ReplyToThread == nil || r.Threads == "" {
+		return
+	}
+	var rs []ThreadRating
+	if err := json.Unmarshal([]byte(r.Threads), &rs); err != nil {
+		return
+	}
+	due := false
+	for _, t := range rs {
+		if !t.Replied && t.FirstCommentID != 0 && replyText(t, r.HeadSHA) != "" {
+			due = true
+		}
+	}
+	if !due {
+		return
+	}
+	live, _, err := e.d.GetThreads(ctx, r.Repo, r.Number)
+	if err != nil {
+		e.audit(r.PRID, r.ID, "reply failed", "could not re-fetch the threads, so no replies were sent: "+err.Error())
+		return
+	}
+	open := map[string]github.ReviewThread{}
+	for _, t := range live {
+		open[t.ID] = t
+	}
+	changed := false
+	for i, t := range rs {
+		text := replyText(t, r.HeadSHA)
+		lt, still := open[t.ID]
+		if text == "" || t.Replied || t.FirstCommentID == 0 || !still {
+			continue
+		}
+		marked := false
+		for _, c := range lt.Comments {
+			if strings.Contains(c.Body, replyMarker(t.ID)) {
+				marked = true
+			}
+		}
+		if marked {
+			continue
+		}
+		where := fmt.Sprintf("%s:%d", t.Path, t.Line)
+		if found := secrets.Scan(text); len(found) > 0 {
+			e.audit(r.PRID, r.ID, "reply skipped", "possible secret in reply on "+where+": "+secrets.Kinds(found))
+			continue
+		}
+		if err := e.d.ReplyToThread(ctx, r.Repo, r.Number, t.FirstCommentID, text); err != nil {
+			e.audit(r.PRID, r.ID, "reply failed", "reply on "+where+": "+err.Error())
+			continue
+		}
+		rs[i].Replied = true
+		changed = true
+		e.audit(r.PRID, r.ID, "replied", "replied on "+where)
+	}
+	if changed {
+		if b, err := json.Marshal(rs); err == nil {
+			r.Threads = string(b)
+			e.save(r)
+		}
+	}
 }
