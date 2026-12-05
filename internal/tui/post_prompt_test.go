@@ -78,7 +78,7 @@ func TestPostApproveWarnsFirst(t *testing.T) {
 	if len(fe.posted) != 0 {
 		t.Errorf("n posted %v", fe.posted)
 	}
-	m = press(press(press(withEngine(t, fe), "P"), "a"), "y")
+	press(press(press(withEngine(t, fe), "P"), "a"), "y")
 	if len(fe.postEvents) != 1 || fe.postEvents[0] != "APPROVE" {
 		t.Errorf("y: events = %v", fe.postEvents)
 	}
