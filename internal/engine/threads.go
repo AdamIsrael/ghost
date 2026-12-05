@@ -191,6 +191,11 @@ func (e *Engine) postReplies(ctx context.Context, r *store.Review) {
 			continue
 		}
 		where := fmt.Sprintf("%s:%d", t.Path, t.Line)
+		if lt.CommentsTruncated {
+			// Ghost's earlier reply may be among the comments not fetched.
+			e.audit(r.PRID, r.ID, "reply skipped", "thread on "+where+" has more comments than Ghost reads, so an earlier reply can't be ruled out")
+			continue
+		}
 		if found := secrets.Scan(text); len(found) > 0 {
 			e.audit(r.PRID, r.ID, "reply skipped", "possible secret in reply on "+where+": "+secrets.Kinds(found))
 			continue
