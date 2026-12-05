@@ -80,7 +80,7 @@ func Evaluate(c config.AutoApprove, in Input) Decision {
 			// An explicit rating wins; OwnNit only stands in for a missing one.
 			switch r, rated := in.Ratings[t.ID]; {
 			case rated:
-				if r == "blocking" {
+				if r != "nit" { // unknown ratings fail closed
 					n++
 				}
 			case !t.OwnNit:

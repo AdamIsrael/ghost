@@ -161,6 +161,14 @@ func TestUnresolvedThreads(t *testing.T) {
 			th(in, github.OpenThread{ID: "T1", OwnNit: true})
 			in.Ratings = map[string]string{"T1": "blocking"}
 		}, false, "1 unresolved blocking threads"},
+		{"rating bogus", func(_ *config.AutoApprove, in *Input) {
+			th(in, github.OpenThread{ID: "T1"})
+			in.Ratings = map[string]string{"T1": "bogus"}
+		}, false, "1 unresolved blocking threads"},
+		{"rating empty", func(_ *config.AutoApprove, in *Input) {
+			th(in, github.OpenThread{ID: "T1"})
+			in.Ratings = map[string]string{"T1": ""}
+		}, false, "1 unresolved blocking threads"},
 		{"truncated", func(_ *config.AutoApprove, in *Input) { in.PR.ThreadsTruncated = true }, false, "too many review threads to check"},
 		{"switch off", func(c *config.AutoApprove, in *Input) {
 			c.NoBlockingComments = false
