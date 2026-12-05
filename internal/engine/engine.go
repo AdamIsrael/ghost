@@ -375,7 +375,7 @@ func (e *Engine) review(ctx context.Context, r *store.Review) error {
 	// Read the diff before the agent runs: it decides which comments GitHub
 	// will take inline, so the agent mustn't be able to influence it.
 	lines := readDiffLines(ws.DiffPath)
-	r.Prompt = agent.BuildPrompt(rendered, ws.DiffPath, ws.CommitsPath)
+	r.Prompt = agent.BuildPrompt(rendered, ws.DiffPath, ws.CommitsPath, "")
 	res, err := reviewer.Review(ctx, agent.ReviewRequest{
 		Dir: ws.Dir, ContextDir: ws.ContextDir, Prompt: r.Prompt, MaxCostUSD: e.cfg.MaxCostPerReviewUSD,
 	})

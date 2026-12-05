@@ -87,7 +87,7 @@ func runReview(cfgPath, dbPath string, args []string, stdout, stderr io.Writer, 
 		return 1
 	}
 	if *showPrompt {
-		fmt.Fprintln(stdout, textsafe.Clean(agent.BuildPrompt(rendered, "<context>/diff.patch", "<context>/commits.txt")))
+		fmt.Fprintln(stdout, textsafe.Clean(agent.BuildPrompt(rendered, "<context>/diff.patch", "<context>/commits.txt", "")))
 		return 0
 	}
 
@@ -107,7 +107,7 @@ func runReview(cfgPath, dbPath string, args []string, stdout, stderr io.Writer, 
 	res, err := reviewer.Review(ctx, agent.ReviewRequest{
 		Dir:        ws.Dir,
 		ContextDir: ws.ContextDir,
-		Prompt:     agent.BuildPrompt(rendered, ws.DiffPath, ws.CommitsPath),
+		Prompt:     agent.BuildPrompt(rendered, ws.DiffPath, ws.CommitsPath, ""),
 		MaxCostUSD: cfg.MaxCostPerReviewUSD,
 	})
 	if err != nil {
