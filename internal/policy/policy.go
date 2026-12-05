@@ -14,6 +14,9 @@ type Input struct {
 	PR       github.PR
 	Verdict  string
 	Comments []agent.InlineComment
+	// Ratings maps an open thread ID to the severity the agent gave it
+	// ("blocking" or "nit"). Nil is valid: every thread not marked OwnNit counts.
+	Ratings map[string]string
 }
 
 type Decision struct {
@@ -70,6 +73,26 @@ func Evaluate(c config.AutoApprove, in Input) Decision {
 	}
 	if c.NoChangesRequested && in.PR.ReviewDecision == "CHANGES_REQUESTED" {
 		transient = append(transient, "a reviewer requested changes")
+	}
+	if c.NoBlockingComments {
+		n := 0
+		for _, t := range in.PR.OpenThreads {
+			// An explicit rating wins; OwnNit only stands in for a missing one.
+			switch r, rated := in.Ratings[t.ID]; {
+			case rated:
+				if r != "nit" { // unknown ratings fail closed
+					n++
+				}
+			case !t.OwnNit:
+				n++
+			}
+		}
+		if n > 0 {
+			transient = append(transient, fmt.Sprintf("%d unresolved blocking threads", n))
+		}
+		if in.PR.ThreadsTruncated {
+			transient = append(transient, "too many review threads to check")
+		}
 	}
 	reasons := append(final, transient...)
 	return Decision{Eligible: len(reasons) == 0, Waiting: len(final) == 0 && len(transient) > 0, Reasons: reasons}

@@ -60,8 +60,9 @@ type harness struct {
 	postFn func(github.ReviewPost) (github.PostResult, error)
 	onGH   bool // what HasReview reports
 
-	ci        map[int]string // PR number → CI state reported by GetPR (default SUCCESS)
-	approvals []string       // bodies passed to Approve
+	ci        map[int]string              // PR number → CI state reported by GetPR (default SUCCESS)
+	threads   map[int][]github.OpenThread // PR number → open threads GetPR reports (authors known)
+	approvals []string                    // bodies passed to Approve
 	approveFn func() error
 	getPRErr  error
 	hasRevErr error
@@ -76,6 +77,7 @@ type harness struct {
 	getPRBlock    chan struct{} // if set, GetPR waits for it to close
 	diff          string        // diff.patch the review sees; "" = unreadable
 	diffPath      string        // where the last checkout wrote it
+	ctxDir        string        // the last checkout's context directory
 	hasRevCalls   int
 	log           *lockedBuffer // what the engine logged
 	refreshes     int           // Refresh calls
@@ -95,7 +97,7 @@ func newHarness(t *testing.T, mutate func(*config.Config)) *harness {
 	if mutate != nil {
 		mutate(&cfg)
 	}
-	h := &harness{t: t, st: st, log: &lockedBuffer{}, heads: map[int]string{}, ci: map[int]string{}, labels: map[int][]string{}, getPRCalls: map[int]int{}, rev: &fakeReviewer{res: agent.ReviewResult{
+	h := &harness{t: t, st: st, log: &lockedBuffer{}, heads: map[int]string{}, ci: map[int]string{}, threads: map[int][]github.OpenThread{}, labels: map[int][]string{}, getPRCalls: map[int]int{}, rev: &fakeReviewer{res: agent.ReviewResult{
 		Verdict: agent.RequestChanges, Summary: "Needs a nil check.", CostUSD: 0.4,
 		Comments: []agent.InlineComment{{Path: "a.go", Line: 3, Body: "nil deref", Severity: "blocking"}},
 	}}}
@@ -119,7 +121,8 @@ func newHarness(t *testing.T, mutate func(*config.Config)) *harness {
 			if !ok {
 				ci = "SUCCESS"
 			}
-			return github.PRDetail{PR: github.PR{Repo: repo, Number: n, State: "OPEN", Title: "T", BaseRef: "main", HeadSHA: h.heads[n], CIState: ci, Additions: 10, Labels: append([]string(nil), h.labels[n]...)}, Files: []string{"a.go"}}, nil
+			return github.PRDetail{PR: github.PR{Repo: repo, Number: n, State: "OPEN", Title: "T", BaseRef: "main", HeadSHA: h.heads[n], CIState: ci, Additions: 10, Labels: append([]string(nil), h.labels[n]...),
+				OpenThreads: append([]github.OpenThread(nil), h.threads[n]...), ThreadAuthorsKnown: true}, Files: []string{"a.go"}}, nil
 		},
 		AddLabel: func(_ context.Context, repo string, n int, label string) error {
 			h.mu.Lock()
@@ -148,9 +151,10 @@ func newHarness(t *testing.T, mutate func(*config.Config)) *harness {
 			return nil
 		},
 		Checkout: func(_ context.Context, repo string, n int, base, sha string) (workspace.Workspace, func(), error) {
-			ws := workspace.Workspace{Dir: "/wt", ContextDir: "/ctx", DiffPath: "/ctx/diff.patch", CommitsPath: "/ctx/commits.txt"}
+			ws := workspace.Workspace{Dir: "/wt", ContextDir: t.TempDir(), DiffPath: "/ctx/diff.patch", CommitsPath: "/ctx/commits.txt"}
 			h.mu.Lock()
 			diff := h.diff
+			h.ctxDir = ws.ContextDir
 			h.mu.Unlock()
 			if diff != "" { // otherwise the diff is unreadable, as if it vanished
 				ws.DiffPath = filepath.Join(t.TempDir(), "diff.patch")
@@ -288,7 +292,7 @@ func TestPollQueuesAndReviewsToReady(t *testing.T) {
 		t.Errorf("latest = %+v comments %+v", st.Latest, st.Comments)
 	}
 	req := h.rev.calls[0]
-	if req.Dir != "/wt" || req.ContextDir != "/ctx" || req.MaxCostUSD != 1.5 || !strings.HasPrefix(req.Prompt, "Review o/r#1") || !strings.Contains(req.Prompt, "/ctx/diff.patch") {
+	if req.Dir != "/wt" || req.ContextDir != h.lastCtxDir() || req.MaxCostUSD != 1.5 || !strings.HasPrefix(req.Prompt, "Review o/r#1") || !strings.Contains(req.Prompt, "/ctx/diff.patch") {
 		t.Errorf("request = %+v", req)
 	}
 	if h.postCount() != 0 {
@@ -616,5 +620,7 @@ func (h *harness) postAt(i int) github.ReviewPost {
 	defer h.mu.Unlock()
 	return h.posts[i]
 }
+
+func (h *harness) lastCtxDir() string { h.mu.Lock(); defer h.mu.Unlock(); return h.ctxDir }
 
 func (h *harness) hasRevCallCount() int { h.mu.Lock(); defer h.mu.Unlock(); return h.hasRevCalls }

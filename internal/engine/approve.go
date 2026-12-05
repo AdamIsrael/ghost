@@ -22,7 +22,16 @@ func (e *Engine) decide(r *store.Review, pr github.PR) policy.Decision {
 		// Fail closed: unreadable comments could hide blocking ones.
 		return policy.Decision{Reasons: []string{"review comments are unreadable"}}
 	}
-	return policy.Evaluate(e.cfg.AutoApprove, policy.Input{PR: pr, Verdict: r.Verdict, Comments: comments})
+	var threads []ThreadRating
+	if err := json.Unmarshal([]byte(r.Threads), &threads); err != nil {
+		// Fail closed: unreadable ratings could hide blocking threads.
+		return policy.Decision{Reasons: []string{"review thread ratings are unreadable"}}
+	}
+	ratings := make(map[string]string, len(threads))
+	for _, t := range threads {
+		ratings[t.ID] = t.Severity
+	}
+	return policy.Evaluate(e.cfg.AutoApprove, policy.Input{PR: pr, Verdict: r.Verdict, Comments: comments, Ratings: ratings})
 }
 
 // blockedForApproval returns why r may not lead to an approval regardless of
@@ -139,6 +148,12 @@ func (e *Engine) recheckApprovals(ctx context.Context, res poller.Result) {
 		}
 		for _, pr := range res.PRs {
 			if pr.Repo == r.Repo && pr.Number == r.Number {
+				if len(pr.OpenThreads) > 0 && !pr.ThreadAuthorsKnown {
+					// The poll can't tell Ghost's own nit threads apart;
+					// read the PR, which can.
+					e.evaluateApproval(ctx, r, nil)
+					continue
+				}
 				pr := pr
 				e.evaluateApproval(ctx, r, &pr)
 			}

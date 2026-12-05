@@ -70,6 +70,10 @@ func TestSearchPRsParsesFields(t *testing.T) {
 		MyReviewState: "APPROVED", MyReviewSHA: "0ld0000c0mm1t",
 		MyReviewAt:    time.Date(2026, 10, 8, 9, 0, 0, 0, time.UTC),
 		ForcePushedAt: time.Date(2026, 10, 9, 9, 30, 0, 0, time.UTC),
+		// The search query doesn't fetch thread comments (too costly per
+		// poll), so a search never claims OwnNit, even for T2, a nit the
+		// viewer wrote whose comment this fixture still carries.
+		OpenThreads: []OpenThread{{ID: "T1"}, {ID: "T2"}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("PR 0 =\n%+v\nwant\n%+v", got, want)
@@ -166,6 +170,9 @@ func TestGetPR(t *testing.T) {
 	}
 	if !reflect.DeepEqual(d.Labels, []string{"ai-review"}) {
 		t.Errorf("labels = %v", d.Labels)
+	}
+	if want := []OpenThread{{ID: "T1"}, {ID: "T2", OwnNit: true}}; !reflect.DeepEqual(d.OpenThreads, want) || !d.ThreadAuthorsKnown {
+		t.Errorf("threads = %+v (authors known %v), want %+v (known)", d.OpenThreads, d.ThreadAuthorsKnown, want)
 	}
 	if len(d.Files) != 2 || d.Files[0] != "parser.go" {
 		t.Errorf("files = %v", d.Files)
@@ -264,7 +271,7 @@ func TestMyReview(t *testing.T) {
 		{"dismissed review doesn't count", node("DISMISSED", &old), "", false},
 		{"unsubmitted draft doesn't count", node("PENDING", &old), "", false},
 	} {
-		pr := toPR(c.n)
+		pr := toPR(c.n, false)
 		if pr.MyReviewState != c.state || pr.NewSinceMyReview() != c.newer {
 			t.Errorf("%s: state %q, new %v; want %q, %v", c.name, pr.MyReviewState, pr.NewSinceMyReview(), c.state, c.newer)
 		}
@@ -300,5 +307,35 @@ func TestForcePushedSinceMyReview(t *testing.T) {
 	pr.HeadSHA = "old" // pushed back to the commit you reviewed
 	if pr.ForcePushedSinceMyReview() || pr.NewSinceMyReview() {
 		t.Error("force-push back to the reviewed commit reported")
+	}
+}
+
+func TestQueriesAskForReviewThreads(t *testing.T) {
+	// Search runs every poll: thread comments nested in it cost about 50
+	// rate-limit points per search, so only the single-PR query reads them.
+	if want := "reviewThreads(first: 100) { totalCount nodes { id isResolved } }"; !strings.Contains(searchQuery, want) {
+		t.Errorf("search query does not fetch review threads")
+	}
+	if strings.Contains(searchQuery, "comments(") || strings.Contains(searchQuery, "viewerDidAuthor") {
+		t.Errorf("search query asks for thread comments")
+	}
+	if want := "reviewThreads(first: 100) { totalCount nodes { id isResolved comments(first: 1) { nodes { viewerDidAuthor body } } } }"; !strings.Contains(prQuery, want) {
+		t.Errorf("pr query does not fetch review threads with their first comment")
+	}
+}
+
+func TestSearchPRsThreadAuthorsUnknown(t *testing.T) {
+	prs, _, _ := New(&fakeGQL{fixture: "testdata/search.json"}).SearchPRs(context.Background(), "q", 50)
+	for _, pr := range prs {
+		if pr.ThreadAuthorsKnown {
+			t.Errorf("#%d: search-derived PR claims known thread authors", pr.Number)
+		}
+	}
+}
+
+func TestSearchPRsFlagsTruncatedThreads(t *testing.T) {
+	prs, _, _ := New(&fakeGQL{fixture: "testdata/search.json"}).SearchPRs(context.Background(), "q", 50)
+	if prs[0].ThreadsTruncated || !prs[1].ThreadsTruncated || len(prs[1].OpenThreads) != 1 {
+		t.Errorf("truncated = %v/%v, threads = %+v", prs[0].ThreadsTruncated, prs[1].ThreadsTruncated, prs[1].OpenThreads)
 	}
 }

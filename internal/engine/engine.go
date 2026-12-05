@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -24,16 +25,18 @@ import (
 )
 
 type Deps struct {
-	Store       *store.Store
-	GetPR       func(ctx context.Context, repo string, number int) (github.PRDetail, error)
-	Checkout    func(ctx context.Context, repo string, number int, baseRef, headSHA string) (workspace.Workspace, func(), error)
-	NewReviewer func(name string, a config.Agent) (agent.Reviewer, error)
-	PostReview  func(ctx context.Context, repo string, number int, p github.ReviewPost) (github.PostResult, error)
-	HasReview   func(ctx context.Context, repo string, number int, marker string) (bool, error)
-	Approve     func(ctx context.Context, repo string, number int, commitID, body string) error
-	AddLabel    func(ctx context.Context, repo string, number int, label string) error
-	Now         func() time.Time
-	Log         *slog.Logger // receives every audit event; nil = discard
+	Store         *store.Store
+	GetPR         func(ctx context.Context, repo string, number int) (github.PRDetail, error)
+	GetThreads    func(ctx context.Context, repo string, number int) ([]github.ReviewThread, bool, error)
+	ReplyToThread func(ctx context.Context, repo string, number int, commentID int64, body string) error
+	Checkout      func(ctx context.Context, repo string, number int, baseRef, headSHA string) (workspace.Workspace, func(), error)
+	NewReviewer   func(name string, a config.Agent) (agent.Reviewer, error)
+	PostReview    func(ctx context.Context, repo string, number int, p github.ReviewPost) (github.PostResult, error)
+	HasReview     func(ctx context.Context, repo string, number int, marker string) (bool, error)
+	Approve       func(ctx context.Context, repo string, number int, commitID, body string) error
+	AddLabel      func(ctx context.Context, repo string, number int, label string) error
+	Now           func() time.Time
+	Log           *slog.Logger // receives every audit event; nil = discard
 	// Refresh asks for the PR lists to be fetched again now; it must not
 	// block. Called after Ghost posts a review or an approval, so the lists
 	// show the PR's new state without waiting for the next poll. nil = off.
@@ -53,6 +56,7 @@ type PRState struct {
 	Audit    []store.AuditEvent
 	Latest   *store.Review
 	Comments []agent.InlineComment // Latest's comments, decoded
+	Threads  []ThreadRating        // Latest's thread ratings, decoded
 	Waiting  string                // why Latest, if queued, hasn't started; "" = it starts as soon as a worker takes it
 }
 
@@ -358,6 +362,13 @@ func (e *Engine) review(ctx context.Context, r *store.Review) error {
 	if pr.HeadSHA != r.HeadSHA {
 		return fmt.Errorf("superseded: PR head moved to %.7s", pr.HeadSHA)
 	}
+	var threads []github.ReviewThread
+	var truncated bool
+	if e.d.GetThreads != nil {
+		if threads, truncated, err = e.d.GetThreads(ctx, r.Repo, r.Number); err != nil {
+			return err
+		}
+	}
 	rendered, err := RenderPrompt(&e.cfg, r.Agent, pr)
 	if err != nil {
 		return err
@@ -375,7 +386,13 @@ func (e *Engine) review(ctx context.Context, r *store.Review) error {
 	// Read the diff before the agent runs: it decides which comments GitHub
 	// will take inline, so the agent mustn't be able to influence it.
 	lines := readDiffLines(ws.DiffPath)
-	r.Prompt = agent.BuildPrompt(rendered, ws.DiffPath, ws.CommitsPath)
+	// Always written, even empty, so the agent never sees the threads part
+	// of the contract without a file.
+	threadsPath := filepath.Join(ws.ContextDir, "threads.txt")
+	if err := writeThreads(threadsPath, threads, truncated); err != nil {
+		return fmt.Errorf("writing review threads: %w", err)
+	}
+	r.Prompt = agent.BuildPrompt(rendered, ws.DiffPath, ws.CommitsPath, threadsPath)
 	res, err := reviewer.Review(ctx, agent.ReviewRequest{
 		Dir: ws.Dir, ContextDir: ws.ContextDir, Prompt: r.Prompt, MaxCostUSD: e.cfg.MaxCostPerReviewUSD,
 	})
@@ -388,17 +405,37 @@ func (e *Engine) review(ctx context.Context, r *store.Review) error {
 	if err != nil {
 		return err
 	}
-	r.Verdict, r.Summary, r.Comments = string(res.Verdict), res.Summary, string(comments)
+	ratings, err := rateThreads(threads, res.Threads)
+	if err != nil {
+		return err
+	}
+	rated, err := json.Marshal(ratings)
+	if err != nil {
+		return err
+	}
+	verdict, note := enforceVerdict(string(res.Verdict), ratings)
+	summary := res.Summary
+	if note != "" {
+		summary = strings.TrimRight(summary, "\n") + "\n\n" + note
+	}
+	r.Verdict, r.Summary, r.Comments, r.Threads = verdict, summary, string(comments), string(rated)
+	auditVerdict := func() {
+		if note != "" {
+			e.audit(r.PRID, r.ID, "verdict changed", fmt.Sprintf("agent said %s, now %s: %s", res.Verdict, verdict, note))
+		}
+	}
 
 	if found := secrets.Scan(reviewText(r.Summary, res.Comments)); len(found) > 0 {
 		r.State, r.Error = store.Blocked, "possible secret in review: "+secrets.Kinds(found)
 		e.save(r)
+		auditVerdict()
 		e.audit(r.PRID, r.ID, "blocked", r.Error+"; it will not be posted")
 		return nil
 	}
 	r.State = store.Ready
 	e.save(r)
-	e.audit(r.PRID, r.ID, "reviewed", fmt.Sprintf("%s, %d comments, $%.2f", res.Verdict, len(res.Comments), res.CostUSD))
+	auditVerdict()
+	e.audit(r.PRID, r.ID, "reviewed", fmt.Sprintf("%s, %d comments, $%.2f", verdict, len(res.Comments), res.CostUSD))
 	if e.cfg.PostMode == "auto" {
 		_ = e.post(ctx, r) // a failed post leaves it ready; audited by post
 		return nil
@@ -514,6 +551,7 @@ func (e *Engine) PRState(repo string, number int) PRState {
 	st.Latest, _ = e.d.Store.LatestReview(repo, number)
 	if st.Latest != nil {
 		_ = json.Unmarshal([]byte(st.Latest.Comments), &st.Comments)
+		_ = json.Unmarshal([]byte(st.Latest.Threads), &st.Threads)
 		if st.Latest.State == store.Queued {
 			st.Waiting = e.waitReason()
 		}

@@ -51,6 +51,16 @@ type PR struct {
 	MyReviewSHA   string
 	MyReviewAt    time.Time // when you submitted it
 	ForcePushedAt time.Time // the PR's latest force-push; zero = none
+
+	// OpenThreads are the PR's unresolved review threads (first 100 fetched);
+	// ThreadsTruncated means GitHub reports more threads than were fetched.
+	OpenThreads      []OpenThread
+	ThreadsTruncated bool
+	// ThreadAuthorsKnown reports that OpenThreads' OwnNit was computed from
+	// each thread's first comment. It is true for PRs from GetPR and false
+	// for search results, whose query skips thread comments to stay cheap;
+	// then every OwnNit is false, so each unrated thread holds approval.
+	ThreadAuthorsKnown bool
 }
 
 // NewSinceMyReview reports whether the PR's head moved (new commits or a
@@ -121,6 +131,7 @@ const searchQuery = `query($q: String!, $first: Int!) {
         repository { nameWithOwner }
         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
         labels(first: 50) { nodes { name } }
+        reviewThreads(first: 100) { totalCount nodes { id isResolved } }
       }
     }
   }
@@ -175,6 +186,19 @@ type prNode struct {
 			Name string `json:"name"`
 		} `json:"nodes"`
 	} `json:"labels"`
+	ReviewThreads struct {
+		TotalCount int `json:"totalCount"`
+		Nodes      []struct {
+			ID         string `json:"id"`
+			IsResolved bool   `json:"isResolved"`
+			Comments   struct {
+				Nodes []struct {
+					ViewerDidAuthor bool   `json:"viewerDidAuthor"`
+					Body            string `json:"body"`
+				} `json:"nodes"`
+			} `json:"comments"`
+		} `json:"nodes"`
+	} `json:"reviewThreads"`
 }
 
 type myReviewNode struct {
@@ -239,7 +263,7 @@ func (c *Client) SearchPRs(ctx context.Context, query string, limit int) ([]PR, 
 		if n.Number == 0 {
 			continue
 		}
-		prs = append(prs, toPR(n))
+		prs = append(prs, toPR(n, false))
 	}
 	if hidden != nil {
 		return prs, resp.Search.IssueCount, hidden
@@ -255,13 +279,15 @@ func (c *Client) SearchPRs(ctx context.Context, query string, limit int) ([]PR, 
 	return prs, resp.Search.IssueCount, nil
 }
 
-func toPR(n prNode) PR {
+// toPR converts a GraphQL node. authorsKnown says the query fetched each
+// thread's first comment, so OwnNit can be computed (see ThreadAuthorsKnown).
+func toPR(n prNode, authorsKnown bool) PR {
 	pr := PR{
 		Repo: n.Repository.NameWithOwner, Number: n.Number, State: n.State, Title: n.Title, URL: n.URL,
 		Author: "ghost", Body: n.Body, BaseRef: n.BaseRefName, HeadRef: n.HeadRefName,
 		HeadSHA: n.HeadRefOid, IsDraft: n.IsDraft, ReviewDecision: n.ReviewDecision,
 		Additions: n.Additions, Deletions: n.Deletions, ChangedFiles: n.ChangedFiles,
-		CreatedAt: n.CreatedAt, UpdatedAt: n.UpdatedAt,
+		CreatedAt: n.CreatedAt, UpdatedAt: n.UpdatedAt, ThreadAuthorsKnown: authorsKnown,
 	}
 	if n.Author != nil {
 		pr.Author = n.Author.Login
@@ -284,6 +310,18 @@ func toPR(n prNode) PR {
 	for _, l := range n.Labels.Nodes {
 		pr.Labels = append(pr.Labels, l.Name)
 	}
+	pr.ThreadsTruncated = n.ReviewThreads.TotalCount > len(n.ReviewThreads.Nodes)
+	for _, t := range n.ReviewThreads.Nodes {
+		if t.IsResolved {
+			continue
+		}
+		ot := OpenThread{ID: t.ID}
+		if authorsKnown && len(t.Comments.Nodes) > 0 {
+			c := t.Comments.Nodes[0]
+			ot.OwnNit = c.ViewerDidAuthor && strings.HasPrefix(c.Body, NitPrefix)
+		}
+		pr.OpenThreads = append(pr.OpenThreads, ot)
+	}
 	return pr
 }
 
@@ -304,6 +342,7 @@ const prQuery = `query($owner: String!, $name: String!, $number: Int!) {
       repository { nameWithOwner }
       commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
       labels(first: 50) { nodes { name } }
+      reviewThreads(first: 100) { totalCount nodes { id isResolved comments(first: 1) { nodes { viewerDidAuthor body } } } }
       files(first: 100) { nodes { path } }
     }
   }
@@ -337,7 +376,7 @@ func (c *Client) GetPR(ctx context.Context, repo string, number int) (PRDetail, 
 		return PRDetail{}, fmt.Errorf("%s#%d not found", repo, number)
 	}
 	n := resp.Repository.PullRequest
-	d := PRDetail{PR: toPR(n.prNode)}
+	d := PRDetail{PR: toPR(n.prNode, true)}
 	for _, f := range n.Files.Nodes {
 		d.Files = append(d.Files, f.Path)
 	}

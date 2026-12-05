@@ -81,6 +81,7 @@ var migrations = []string{
 		updated_at TEXT    NOT NULL,
 		PRIMARY KEY (pr_id, head_sha)
 	);`,
+	`ALTER TABLE reviews ADD COLUMN threads TEXT NOT NULL DEFAULT '[]';`,
 }
 
 // ErrLocked means another Ghost has the database open.

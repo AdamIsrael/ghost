@@ -10,6 +10,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/AdamIsrael/ghost/internal/agent"
 	"github.com/AdamIsrael/ghost/internal/config"
 	"github.com/AdamIsrael/ghost/internal/engine"
 	"github.com/AdamIsrael/ghost/internal/github"
@@ -216,6 +217,10 @@ func (sty styles) renderDetail(pr *github.PR, rs engine.PRState, desc []prbody.L
 	}
 	ls = append(ls, "")
 	ls = append(ls, sty.reviewLines(rs, pr.HeadSHA, logPath, width)...)
+	if tl := sty.threadLines(rs.Threads, pr.OpenThreads); tl != nil {
+		ls = append(ls, "")
+		ls = append(ls, tl...)
+	}
 	ls = append(ls, "", sty.heading.Render("── Description ──"))
 	if !ready {
 		ls = append(ls, sty.muted.Render("…"))
@@ -285,6 +290,48 @@ func (sty styles) renderStatusBar(si statusInfo, width int) string {
 // a long error (e.g. an agent's stderr) can't push the rest off the pane;
 // the log has it in full.
 const maxEventLines = 6
+
+// threadLines lists the review's thread ratings. A blocking thread still
+// open on GitHub is marked as holding auto-approve; one resolved since is
+// listed without the mark. Path and reason are untrusted.
+func (sty styles) threadLines(ts []engine.ThreadRating, open []github.OpenThread) []string {
+	if len(ts) == 0 {
+		return nil
+	}
+	isOpen := make(map[string]bool, len(open))
+	for _, o := range open {
+		isOpen[o.ID] = true
+	}
+	locs := make([]string, len(ts))
+	w := 0
+	for i, t := range ts {
+		locs[i] = fmt.Sprintf("%s:%d", cleanLine(t.Path), t.Line)
+		w = max(w, lipgloss.Width(locs[i]))
+	}
+	ls := []string{sty.heading.Render(fmt.Sprintf("Open threads (%d)", len(ts)))}
+	for i, t := range ts {
+		mark, label := sty.success.Render("✓"), ""
+		switch t.Status {
+		case agent.StillThere:
+			label = "still there"
+		case agent.LooksFixed:
+			label = "looks fixed"
+		case agent.NotAnIssue:
+			mark, label = sty.err.Render("✗"), "disagree: "+cleanLine(t.Reason)
+		default:
+			label = cleanLine(t.Status)
+		}
+		line := fmt.Sprintf("  %s %-*s  %-8s  %s", mark, w, locs[i], cleanLine(t.Severity), label)
+		if t.Replied {
+			line += "  (replied)"
+		}
+		if t.Severity == "blocking" && isOpen[t.ID] {
+			line += sty.warning.Render(" ← holds auto-approve")
+		}
+		ls = append(ls, line)
+	}
+	return ls
+}
 
 func (sty styles) reviewLines(st engine.PRState, prHead, logPath string, width int) []string {
 	head := sty.heading.Render("── Audit trail ──")

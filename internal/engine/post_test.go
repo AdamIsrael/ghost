@@ -269,6 +269,10 @@ func TestCommentsOutsideDiffAreListedInBody(t *testing.T) {
 	if len(p.Comments) != 1 || p.Comments[0].Line != 3 || len(p.Unattached) != 1 || p.Unattached[0].Line != 50 {
 		t.Fatalf("inline %+v unattached %+v", p.Comments, p.Unattached)
 	}
+	// Ghost's nit threads are recognised by this label (see OwnNit).
+	if got := p.Comments[0].Body; got != github.NitPrefix+"in the diff" {
+		t.Errorf("nit body = %q", got)
+	}
 	evs := h.e.PRState("o/r", 1).Audit
 	if msg := evs[len(evs)-1].Message; !strings.Contains(msg, "1 inline comments") || !strings.Contains(msg, "1 outside the diff") {
 		t.Errorf("posted audit = %q", msg)
@@ -514,4 +518,180 @@ func TestQueuedReviewSaysWhyItWaits(t *testing.T) {
 			t.Errorf("waiting = %q, want none when a worker can take it", w)
 		}
 	})
+}
+
+func TestReplyText(t *testing.T) {
+	mk := func(status, reason string, mine bool) ThreadRating {
+		return ThreadRating{ID: "X", Status: status, Reason: reason, Mine: mine}
+	}
+	cases := []struct {
+		name string
+		t    ThreadRating
+		want string
+	}{
+		{"confirm", mk(agent.StillThere, "r", false), "I've also confirmed this issue.\n<!-- ghost-thread-reply:X -->"},
+		{"confirm own thread", mk(agent.StillThere, "r", true), ""},
+		{"fixed", mk(agent.LooksFixed, "nil check added", true), "This looks fixed as of abc1234: nil check added\n<!-- ghost-thread-reply:X -->"},
+		{"not an issue", mk(agent.NotAnIssue, "r", false), ""},
+	}
+	for _, c := range cases {
+		if got := replyText(c.t, "abc1234def"); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+type replyRec struct {
+	commentID int64
+	body      string
+}
+
+// replyHarness rates thread TH_a (comment 101) with status/reason, and
+// records replies. fetch returns the threads GetThreads reports on each call.
+func replyHarness(t *testing.T, status, reason string, fetch func(call int) ([]github.ReviewThread, error)) (*harness, *[]replyRec, *sync.Mutex) {
+	h := newHarness(t, nil)
+	var mu sync.Mutex
+	var replies []replyRec
+	calls := 0
+	h.e.d.GetThreads = func(context.Context, string, int) ([]github.ReviewThread, bool, error) {
+		mu.Lock()
+		calls++
+		n := calls
+		mu.Unlock()
+		ts, err := fetch(n)
+		return ts, false, err
+	}
+	h.e.d.ReplyToThread = func(_ context.Context, _ string, _ int, id int64, body string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		replies = append(replies, replyRec{id, body})
+		return nil
+	}
+	h.rev.res = agent.ReviewResult{Verdict: agent.Comment, Summary: "ok", CostUSD: 0.1,
+		Threads: []agent.ThreadVerdict{{Key: "T1", Severity: "nit", Status: status, Reason: reason}}}
+	h.start()
+	h.poll("Team", ghPR(1, "sha1"))
+	waitFor(t, "ready", func() bool { return h.state(1) == store.Ready })
+	return h, &replies, &mu
+}
+
+// oneThread is someone else's thread (a still_there reply is allowed on it).
+func oneThread() []github.ReviewThread {
+	ts := twoThreads()[:1]
+	ts[0].Comments = []github.ThreadComment{{Author: "alice", Body: "nil deref"}}
+	return ts
+}
+
+func TestPostRepliesOncePerThread(t *testing.T) {
+	marked := oneThread()
+	marked[0].Comments = append(append([]github.ThreadComment{}, marked[0].Comments...),
+		github.ThreadComment{Author: "me", Body: "I've also confirmed this issue.\n<!-- ghost-thread-reply:TH_a -->", Mine: true})
+	h, replies, mu := replyHarness(t, agent.StillThere, "yes", func(n int) ([]github.ReviewThread, error) {
+		if n <= 2 { // review run, first post
+			return oneThread(), nil
+		}
+		return marked, nil
+	})
+	if err := h.e.PostPending(context.Background(), "o/r", 1); err != nil {
+		t.Fatal(err)
+	}
+	// A second review of the same thread, posted after the marker appeared.
+	r, _ := h.st.LatestReview("o/r", 1)
+	r2 := *r
+	r2.State = store.Ready
+	h.e.save(&r2)
+	if err := h.e.post(context.Background(), &r2); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(*replies) != 1 || (*replies)[0].commentID != 101 {
+		t.Errorf("replies = %+v, want exactly one to comment 101", *replies)
+	}
+}
+
+func TestPostRepliesSkipsResolved(t *testing.T) {
+	h, replies, mu := replyHarness(t, agent.StillThere, "yes", func(n int) ([]github.ReviewThread, error) {
+		if n == 1 {
+			return oneThread(), nil
+		}
+		return nil, nil // resolved by the time we post
+	})
+	if err := h.e.PostPending(context.Background(), "o/r", 1); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(*replies) != 0 {
+		t.Errorf("replied to a resolved thread: %+v", *replies)
+	}
+}
+
+func TestPostRepliesSkipsSecret(t *testing.T) {
+	h, replies, mu := replyHarness(t, agent.LooksFixed, "key AKIA"+strings.Repeat("Q", 16),
+		func(int) ([]github.ReviewThread, error) { return oneThread(), nil })
+	if err := h.e.PostPending(context.Background(), "o/r", 1); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	n := len(*replies)
+	mu.Unlock()
+	if n != 0 {
+		t.Errorf("secret reply was sent: %+v", *replies)
+	}
+	if h.state(1) != store.Posted {
+		t.Errorf("state = %s, want posted", h.state(1))
+	}
+	if h.auditCount(1, "reply skipped") != 1 {
+		t.Errorf("want one 'reply skipped' audit entry")
+	}
+}
+
+func TestReplyFailureDoesNotFailReview(t *testing.T) {
+	h, _, _ := replyHarness(t, agent.StillThere, "yes", func(int) ([]github.ReviewThread, error) { return oneThread(), nil })
+	h.e.d.ReplyToThread = func(context.Context, string, int, int64, string) error { return errors.New("boom") }
+	if err := h.e.PostPending(context.Background(), "o/r", 1); err != nil {
+		t.Fatal(err)
+	}
+	if h.state(1) != store.Posted {
+		t.Errorf("state = %s, want posted", h.state(1))
+	}
+	if h.auditCount(1, "reply failed") != 1 {
+		t.Errorf("want one 'reply failed' audit entry")
+	}
+	r, _ := h.st.LatestReview("o/r", 1)
+	if strings.Contains(r.Threads, `"replied":true`) {
+		t.Errorf("Replied set despite failure: %s", r.Threads)
+	}
+}
+
+func TestPostRepliesSetsReplied(t *testing.T) {
+	h, replies, mu := replyHarness(t, agent.StillThere, "yes", func(int) ([]github.ReviewThread, error) { return oneThread(), nil })
+	if err := h.e.PostPending(context.Background(), "o/r", 1); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	n := len(*replies)
+	mu.Unlock()
+	r, _ := h.st.LatestReview("o/r", 1)
+	if n != 1 || !strings.Contains(r.Threads, `"replied":true`) {
+		t.Errorf("replies=%d threads=%s", n, r.Threads)
+	}
+}
+
+func TestPostRepliesRefetchFailureSendsNothing(t *testing.T) {
+	h, replies, mu := replyHarness(t, agent.StillThere, "yes", func(n int) ([]github.ReviewThread, error) {
+		if n == 1 {
+			return oneThread(), nil
+		}
+		return nil, errors.New("down")
+	})
+	if err := h.e.PostPending(context.Background(), "o/r", 1); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(*replies) != 0 || h.state(1) != store.Posted || h.auditCount(1, "reply failed") != 1 {
+		t.Errorf("replies=%+v state=%s", *replies, h.state(1))
+	}
 }

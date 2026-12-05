@@ -1,0 +1,77 @@
+{
+  "repository": {
+    "pullRequest": {
+      "reviewThreads": {
+        "totalCount": 101,
+        "nodes": [
+          {
+            "id": "A",
+            "isResolved": false,
+            "isOutdated": false,
+            "path": "a.go",
+            "line": 10,
+            "originalLine": 8,
+            "comments": {
+              "nodes": [
+                {
+                  "fullDatabaseId": "1234567890123",
+                  "viewerDidAuthor": false,
+                  "author": {
+                    "login": "alice"
+                  },
+                  "body": "why?"
+                },
+                {
+                  "fullDatabaseId": "1234567890124",
+                  "viewerDidAuthor": true,
+                  "author": {
+                    "login": "me"
+                  },
+                  "body": "because"
+                }
+              ]
+            }
+          },
+          {
+            "id": "B",
+            "isResolved": false,
+            "isOutdated": true,
+            "path": "b.go",
+            "line": null,
+            "originalLine": 22,
+            "comments": {
+              "nodes": [
+                {
+                  "fullDatabaseId": "99",
+                  "viewerDidAuthor": false,
+                  "author": null,
+                  "body": "old"
+                }
+              ]
+            }
+          },
+          {
+            "id": "C",
+            "isResolved": true,
+            "isOutdated": false,
+            "path": "c.go",
+            "line": 1,
+            "originalLine": 1,
+            "comments": {
+              "nodes": [
+                {
+                  "fullDatabaseId": "5",
+                  "viewerDidAuthor": false,
+                  "author": {
+                    "login": "bob"
+                  },
+                  "body": "ok"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }
+}

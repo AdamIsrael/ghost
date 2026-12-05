@@ -301,6 +301,28 @@ func greenPollUntil(t *testing.T, h *harness, n int, what string, cond func() bo
 	})
 }
 
+func TestRecheckReadsThreadAuthorsFromGetPR(t *testing.T) {
+	h := approvingHarness(t, func(c *config.Config) { c.AutoApprove.RequireConfirm = false })
+	h.ci[1] = "PENDING"
+	h.threads[1] = []github.OpenThread{{ID: "TH_nit", OwnNit: true}} // Ghost's own nit
+	h.postedReview(t)
+	if h.approval(1) != store.ApprovalWaiting {
+		t.Fatalf("approval = %q", h.approval(1))
+	}
+	h.mu.Lock()
+	h.ci[1] = "SUCCESS"
+	h.mu.Unlock()
+	// Search results don't carry thread authors, so the poll can't tell the
+	// thread is Ghost's own nit; the recheck must read the PR to find out.
+	waitFor(t, "approved on poll", func() bool {
+		pr := ghPR(1, "sha1")
+		pr.CIState = "SUCCESS"
+		pr.OpenThreads = []github.OpenThread{{ID: "TH_nit"}}
+		h.e.HandlePoll(poller.Result{View: "Watch", PRs: []github.PR{pr}, At: time.Now()})
+		return h.approval(1) == store.ApprovalApproved
+	})
+}
+
 func TestAutoModeRetriesUnknownApprovalOnPoll(t *testing.T) {
 	h := approvingHarness(t, func(c *config.Config) { c.AutoApprove.RequireConfirm = false })
 	h.approveFn = func() error { return errors.New("connection reset") }
