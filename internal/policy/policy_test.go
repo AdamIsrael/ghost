@@ -138,3 +138,43 @@ func TestMissingStateNotEligible(t *testing.T) {
 		t.Fatalf("unknown PR state must fail closed: %+v", d)
 	}
 }
+
+func TestUnresolvedThreads(t *testing.T) {
+	th := func(in *Input, ts ...github.OpenThread) { in.PR.OpenThreads = ts }
+	cases := []struct {
+		name     string
+		mutate   func(*config.AutoApprove, *Input)
+		eligible bool
+		reason   string
+	}{
+		{"rated blocking", func(_ *config.AutoApprove, in *Input) {
+			th(in, github.OpenThread{ID: "T1"})
+			in.Ratings = map[string]string{"T1": "blocking"}
+		}, false, "1 unresolved blocking threads"},
+		{"rated nit", func(_ *config.AutoApprove, in *Input) {
+			th(in, github.OpenThread{ID: "T1"})
+			in.Ratings = map[string]string{"T1": "nit"}
+		}, true, ""},
+		{"unrated", func(_ *config.AutoApprove, in *Input) { th(in, github.OpenThread{ID: "T1"}) }, false, "1 unresolved blocking threads"},
+		{"unrated own nit", func(_ *config.AutoApprove, in *Input) { th(in, github.OpenThread{ID: "T1", OwnNit: true}) }, true, ""},
+		{"truncated", func(_ *config.AutoApprove, in *Input) { in.PR.ThreadsTruncated = true }, false, "too many review threads to check"},
+		{"switch off", func(c *config.AutoApprove, in *Input) {
+			c.NoBlockingComments = false
+			th(in, github.OpenThread{ID: "T1"})
+			in.PR.ThreadsTruncated = true
+		}, true, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, in := rules(), good()
+			tc.mutate(&c, &in)
+			d := Evaluate(c, in)
+			if d.Eligible != tc.eligible {
+				t.Fatalf("decision = %+v", d)
+			}
+			if !tc.eligible && (!d.Waiting || !strings.Contains(d.Summary(), tc.reason)) {
+				t.Fatalf("want waiting with %q, got %+v", tc.reason, d)
+			}
+		})
+	}
+}
