@@ -283,6 +283,12 @@ func (sty styles) renderStatusBar(si statusInfo, width int) string {
 	if si.Err != "" {
 		line += "  " + sty.err.Render("⚠ "+cleanLine(si.Err))
 	}
+	for _, c := range si.Checks {
+		if !c.OK && c.Fix != "" {
+			line += "  " + sty.err.Render(fmt.Sprintf("⚠ %s: %s — %s", c.Name, cleanLine(c.Detail), cleanLine(c.Fix)))
+			break
+		}
+	}
 	return fit(line, width)
 }
 
