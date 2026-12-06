@@ -289,10 +289,11 @@ func startGhost(cfgPath, dbPath string, stdout, stderr io.Writer, d deps, once *
 	logger.Info("started", "version", versionString(), "config", cfgPath, "db", dbPath, "log", logPath)
 	defer logger.Info("stopped")
 
+	checks := preflight.Run(context.Background(), d.runner)
 	opts := tui.Options{
 		Views:           cfg.Views,
 		MaxDailyCostUSD: cfg.MaxDailyCostUSD,
-		Checks:          preflight.Run(context.Background(), d.runner),
+		Checks:          checks,
 		OpenURL:         d.openURL,
 		Theme:           cfg.Theme,
 		NoColor:         os.Getenv("NO_COLOR") != "",
@@ -341,6 +342,8 @@ func startGhost(cfgPath, dbPath string, stdout, stderr io.Writer, d deps, once *
 		Store: st, GetPR: d.getPR, GetThreads: d.getThreads, ReplyToThread: d.replyToThread, Checkout: d.checkout, NewReviewer: d.newReviewer,
 		PostReview: d.postReview, HasReview: d.hasReview, Approve: d.approve, Log: logger,
 		AddLabel: d.addLabel, Refresh: refresh,
+		CheckLogins: func(ctx context.Context) []preflight.Result { return preflight.Logins(ctx, d.runner) },
+		Logins:      loginResults(checks),
 	})
 	eng.SetViews(views)
 	engineDone := make(chan struct{})
@@ -472,4 +475,16 @@ func runCheck(cfgPath string, stdout io.Writer, runner preflight.Runner) int {
 		return 1
 	}
 	return 0
+}
+
+// loginResults picks the startup checks that cover a login (gh and claude),
+// which the engine re-checks while it runs.
+func loginResults(checks []preflight.Result) []preflight.Result {
+	var out []preflight.Result
+	for _, c := range checks {
+		if c.Name == "gh" || c.Name == "claude" {
+			out = append(out, c)
+		}
+	}
+	return out
 }

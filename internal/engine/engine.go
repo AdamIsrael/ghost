@@ -19,6 +19,7 @@ import (
 	"github.com/AdamIsrael/ghost/internal/difflines"
 	"github.com/AdamIsrael/ghost/internal/github"
 	"github.com/AdamIsrael/ghost/internal/poller"
+	"github.com/AdamIsrael/ghost/internal/preflight"
 	"github.com/AdamIsrael/ghost/internal/secrets"
 	"github.com/AdamIsrael/ghost/internal/store"
 	"github.com/AdamIsrael/ghost/internal/workspace"
@@ -37,6 +38,10 @@ type Deps struct {
 	AddLabel      func(ctx context.Context, repo string, number int, label string) error
 	Now           func() time.Time
 	Log           *slog.Logger // receives every audit event; nil = discard
+	// CheckLogins re-checks the gh and claude logins (preflight.Logins);
+	// nil = never re-check. Logins are the startup results for them.
+	CheckLogins func(ctx context.Context) []preflight.Result
+	Logins      []preflight.Result
 	// Refresh asks for the PR lists to be fetched again now; it must not
 	// block. Called after Ghost posts a review or an approval, so the lists
 	// show the PR's new state without waiting for the next poll. nil = off.
@@ -49,7 +54,9 @@ type Snapshot struct {
 	Running       int
 	Queued        int
 	Paused        bool
-	BudgetPaused  bool // reviews are queued but the daily budget is reached
+	BudgetPaused  bool               // reviews are queued but the daily budget is reached
+	Logins        []preflight.Result // latest gh/claude login checks
+	LoginHeld     bool               // a failed login holds new reviews
 }
 
 type PRState struct {
@@ -78,6 +85,7 @@ type Engine struct {
 	recheckMu  sync.Mutex     // one approval recheck at a time, off the Run loop
 	labelMu    sync.Mutex     // one label-adding batch at a time, off the Run loop
 	checkMu    sync.Mutex     // one label-checking batch at a time, off the Run loop
+	loginMu    sync.Mutex     // one login re-check at a time, off the Run loop
 	wg         sync.WaitGroup // workers and rechecks; Run waits for them
 
 	mu        sync.Mutex
@@ -87,6 +95,8 @@ type Engine struct {
 	labelErr  map[int64]string    // PR ID → last label add/check failure audited
 	paused    bool
 	running   int
+	logins    []preflight.Result // latest gh/claude login results
+	loginsAt  time.Time          // when they were checked
 
 	// postRetryDelays are the waits before re-posting a review after a
 	// transient failure (5xx, network); GitHub is checked for the review's
@@ -108,6 +118,8 @@ func New(cfg config.Config, d Deps) *Engine {
 		wake:      make(chan struct{}, 1),
 		changes:   make(chan struct{}, 1),
 		unknownAt: map[int64]time.Time{},
+		logins:    append([]preflight.Result(nil), d.Logins...),
+		loginsAt:  d.Now(),
 
 		postRetryDelays: []time.Duration{5 * time.Second, 15 * time.Second},
 		labelErr:        map[int64]string{},
@@ -176,6 +188,7 @@ func (e *Engine) Run(ctx context.Context) {
 			// run as separate batches so a slow add can't hold up reviews. If
 			// a batch is still running, skip: nothing was recorded, so the
 			// next poll produces the same jobs.
+			e.maybeCheckLogins(ctx)
 			adds, checks := splitLabelJobs(e.enqueue(r))
 			e.startLabelBatch(ctx, &e.labelMu, adds)
 			e.startLabelBatch(ctx, &e.checkMu, checks)
@@ -305,6 +318,9 @@ func (e *Engine) claim() *store.Review {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.paused {
+		return nil
+	}
+	if _, held := e.loginHold(); held {
 		return nil
 	}
 	spend, err := e.d.Store.SpendSince(startOfDay(e.d.Now()))
@@ -542,6 +558,7 @@ func (e *Engine) Snapshot() Snapshot {
 	return Snapshot{
 		SpendTodayUSD: spend, MaxDailyUSD: e.cfg.MaxDailyCostUSD,
 		Running: e.running, Queued: queued, Paused: e.paused, BudgetPaused: budget,
+		Logins: append([]preflight.Result(nil), e.logins...), LoginHeld: e.loginHeldReason() != "",
 	}
 }
 
@@ -596,6 +613,8 @@ func (e *Engine) waitReason() string {
 	switch {
 	case e.paused:
 		return "Ghost is paused (press p to resume)"
+	case e.loginHeldReason() != "":
+		return e.loginHeldReason()
 	case err == nil && e.overBudget(spend):
 		return fmt.Sprintf("today's budget is reached ($%.2f of $%.2f spent; a review can cost up to $%.2f)",
 			spend, e.cfg.MaxDailyCostUSD, e.cfg.MaxCostPerReviewUSD)
