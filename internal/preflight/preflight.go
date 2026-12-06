@@ -88,11 +88,7 @@ func ghLogin(ctx context.Context, run Runner) Result {
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
 	if out, err := run(ctx, "gh", "auth", "status"); err != nil {
-		detail := "not authenticated"
-		if line := strings.TrimSpace(firstLine(out)); line != "" {
-			detail = line // gh's own reason: logged out, network, expired token…
-		}
-		return Result{Name: "gh", Detail: detail}
+		return Result{Name: "gh", Detail: ghReason(out)}
 	}
 	return Result{Name: "gh", OK: true, Detail: "logged in"}
 }
@@ -116,23 +112,42 @@ func claudeLogin(ctx context.Context, run Runner) Result {
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
 	out, err := run(ctx, "claude", "auth", "status", "--json")
-	if err != nil {
-		detail := "not logged in"
-		if line := strings.TrimSpace(firstLine(out)); line != "" {
-			detail = line
-		}
-		return Result{Name: "claude", Detail: detail, Fix: fix}
-	}
+	// The CLI prints its status as JSON whether or not it exits 0 (logged
+	// out exits 1), so read that first. Output is combined, so skip anything
+	// printed before the object.
 	var st struct {
 		LoggedIn *bool `json:"loggedIn"`
 	}
-	if json.Unmarshal([]byte(out), &st) != nil || st.LoggedIn == nil {
+	if i := strings.Index(out, "{"); i < 0 || json.Unmarshal([]byte(out[i:]), &st) != nil || st.LoggedIn == nil {
+		if err != nil {
+			// No status at all: an older CLI, a crash. Show its own words.
+			detail := "not logged in"
+			if line := strings.TrimSpace(firstLine(out)); line != "" {
+				detail = line
+			}
+			return Result{Name: "claude", Detail: detail, Fix: fix}
+		}
 		return Result{Name: "claude", Detail: "could not read login status", Fix: fix}
 	}
 	if !*st.LoggedIn {
 		return Result{Name: "claude", Detail: "not logged in", Fix: fix}
 	}
 	return Result{Name: "claude", OK: true, Detail: "logged in"}
+}
+
+// ghReason picks gh auth status's reason for a failure: the line it marks
+// with X (the first line is usually just the host name), else the first
+// line, else a generic one.
+func ghReason(out string) string {
+	for _, l := range strings.Split(out, "\n") {
+		if t := strings.TrimSpace(l); strings.HasPrefix(t, "X ") {
+			return strings.TrimSpace(strings.TrimPrefix(t, "X "))
+		}
+	}
+	if line := strings.TrimSpace(firstLine(out)); line != "" {
+		return line // gh's own reason: logged out, network, expired token…
+	}
+	return "not authenticated"
 }
 
 func firstLine(s string) string {

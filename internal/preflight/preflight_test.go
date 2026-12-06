@@ -148,3 +148,35 @@ func TestRunClaudeChecksLogin(t *testing.T) {
 		t.Errorf("claude = %+v", r)
 	}
 }
+
+// The real CLI exits 1 when logged out and prints JSON over several lines.
+func TestLoginsClaudeLoggedOutExitsNonZero(t *testing.T) {
+	out := "{\n  \"loggedIn\": false,\n  \"authMethod\": \"none\"\n}"
+	rs := Logins(context.Background(), fakeOut(
+		map[string]string{"claude auth status --json": out},
+		map[string]error{"claude auth status --json": errors.New("exit status 1")}))
+	want := Result{Name: "claude", Detail: "not logged in", Fix: "run claude auth login"}
+	if got := find(rs, "claude"); got != want {
+		t.Errorf("claude = %+v, want %+v", got, want)
+	}
+}
+
+// A notice printed before the JSON (combined output) doesn't hide it.
+func TestLoginsClaudeJSONAfterNotice(t *testing.T) {
+	out := "Update available: 2.2.0\n{\"loggedIn\": true}"
+	if got := find(Logins(context.Background(), fakeOut(map[string]string{"claude auth status --json": out}, nil)), "claude"); !got.OK {
+		t.Errorf("claude = %+v, want logged in", got)
+	}
+}
+
+// gh auth status starts with the host name; the reason is on the line
+// marked X.
+func TestLoginsGhReasonFromMarkedLine(t *testing.T) {
+	out := "github.com\n  X Failed to log in to github.com account octo (default)\n  - Active account: true\n  - The token in default is invalid."
+	rs := Logins(context.Background(), fakeOut(
+		map[string]string{"gh auth status": out},
+		map[string]error{"gh auth status": errors.New("exit status 1")}))
+	if got := find(rs, "gh"); got.Detail != "Failed to log in to github.com account octo (default)" {
+		t.Errorf("gh detail = %q", got.Detail)
+	}
+}
