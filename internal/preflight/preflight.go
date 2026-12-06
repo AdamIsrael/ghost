@@ -3,6 +3,7 @@ package preflight
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os/exec"
 	"strings"
@@ -26,13 +27,24 @@ type Result struct {
 
 const checkTimeout = 10 * time.Second
 
-// Run checks git, gh (installed and authenticated) and claude.
+// Run checks git, gh (installed and authenticated) and claude (installed
+// and logged in).
 func Run(ctx context.Context, run Runner) []Result {
 	return []Result{
 		version(ctx, run, "git", "install git: https://git-scm.com/downloads"),
 		gh(ctx, run),
-		version(ctx, run, "claude", "install Claude Code: https://docs.claude.com/en/docs/claude-code"),
+		claude(ctx, run),
 	}
+}
+
+// Logins checks only the gh and claude logins, which can expire while Ghost
+// runs. Fixes name the login command to run.
+func Logins(ctx context.Context, run Runner) []Result {
+	r := ghLogin(ctx, run)
+	if !r.OK {
+		r.Fix = "run gh auth login"
+	}
+	return []Result{r, claudeLogin(ctx, run)}
 }
 
 func AllOK(rs []Result) bool {
@@ -63,6 +75,16 @@ func gh(ctx context.Context, run Runner) Result {
 	if !r.OK {
 		return r
 	}
+	if l := ghLogin(ctx, run); !l.OK {
+		l.Fix = "run `gh auth status` for details, or `gh auth login`"
+		return l
+	}
+	return r
+}
+
+// ghLogin runs gh auth status. On failure Detail is gh's own reason, and
+// the caller sets the Fix.
+func ghLogin(ctx context.Context, run Runner) Result {
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
 	if out, err := run(ctx, "gh", "auth", "status"); err != nil {
@@ -70,9 +92,47 @@ func gh(ctx context.Context, run Runner) Result {
 		if line := strings.TrimSpace(firstLine(out)); line != "" {
 			detail = line // gh's own reason: logged out, network, expired token…
 		}
-		return Result{Name: "gh", Detail: detail, Fix: "run `gh auth status` for details, or `gh auth login`"}
+		return Result{Name: "gh", Detail: detail}
+	}
+	return Result{Name: "gh", OK: true, Detail: "logged in"}
+}
+
+func claude(ctx context.Context, run Runner) Result {
+	r := version(ctx, run, "claude", "install Claude Code: https://docs.claude.com/en/docs/claude-code")
+	if !r.OK {
+		return r
+	}
+	if l := claudeLogin(ctx, run); !l.OK {
+		return l
 	}
 	return r
+}
+
+// claudeLogin runs claude auth status --json and reads loggedIn. A failing
+// command reports Claude's own first line, so an older CLI without the
+// command says why.
+func claudeLogin(ctx context.Context, run Runner) Result {
+	const fix = "run claude auth login"
+	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
+	defer cancel()
+	out, err := run(ctx, "claude", "auth", "status", "--json")
+	if err != nil {
+		detail := "not logged in"
+		if line := strings.TrimSpace(firstLine(out)); line != "" {
+			detail = line
+		}
+		return Result{Name: "claude", Detail: detail, Fix: fix}
+	}
+	var st struct {
+		LoggedIn *bool `json:"loggedIn"`
+	}
+	if json.Unmarshal([]byte(out), &st) != nil || st.LoggedIn == nil {
+		return Result{Name: "claude", Detail: "could not read login status", Fix: fix}
+	}
+	if !*st.LoggedIn {
+		return Result{Name: "claude", Detail: "not logged in", Fix: fix}
+	}
+	return Result{Name: "claude", OK: true, Detail: "logged in"}
 }
 
 func firstLine(s string) string {

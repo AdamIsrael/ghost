@@ -19,7 +19,10 @@ import (
 	"github.com/AdamIsrael/ghost/internal/preflight"
 )
 
-func okRunner(_ context.Context, name string, _ ...string) (string, error) {
+func okRunner(_ context.Context, name string, args ...string) (string, error) {
+	if name == "claude" && len(args) > 0 && args[0] == "auth" {
+		return `{"loggedIn": true}`, nil
+	}
 	return name + " 1.0", nil
 }
 
