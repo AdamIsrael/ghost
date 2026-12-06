@@ -173,3 +173,34 @@ func TestRunningReviewFinishesWhenLoginFails(t *testing.T) {
 	close(h.rev.release)
 	waitFor(t, "PR 1 finished", func() bool { return h.state(1) == store.Ready })
 }
+
+func TestMissingToolWaitReason(t *testing.T) {
+	h, _ := loginHarness(t, []preflight.Result{{Name: "gh", Detail: preflight.NotFound, Fix: "install gh: https://cli.github.com"}, {Name: "claude", OK: true}})
+	h.start()
+	h.poll("Team", ghPR(1, "sha1"))
+	waitFor(t, "PR 1 queued", func() bool { return h.state(1) == store.Queued })
+	if w, want := h.e.PRState("o/r", 1).Waiting, "gh is not found on PATH (install gh: https://cli.github.com)"; w != want {
+		t.Errorf("waiting = %q, want %q", w, want)
+	}
+}
+
+func TestLoginCheckCutByShutdownIsDropped(t *testing.T) {
+	h, _ := loginHarness(t, loginsOK)
+	started, returned := make(chan struct{}), make(chan struct{})
+	h.e.d.CheckLogins = func(ctx context.Context) []preflight.Result {
+		close(started)
+		<-ctx.Done() // the real commands are killed by the cancelled context
+		defer close(returned)
+		return claudeOut
+	}
+	h.start()
+	h.advance(61 * time.Second)
+	h.poll("Team", ghPR(1, "sha1"))
+	<-started
+	h.cancel()
+	<-returned
+	time.Sleep(50 * time.Millisecond)
+	if strings.Contains(h.log.String(), "reviews held") || h.loginHeld() {
+		t.Errorf("shutdown counted as a failed login: held %v, log %q", h.loginHeld(), h.log.String())
+	}
+}

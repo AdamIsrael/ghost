@@ -27,6 +27,14 @@ type Result struct {
 
 const checkTimeout = 10 * time.Second
 
+// NotFound is a Result's Detail when the tool isn't installed.
+const NotFound = "not found on PATH"
+
+const (
+	ghInstall     = "install gh: https://cli.github.com"
+	claudeInstall = "install Claude Code: https://docs.claude.com/en/docs/claude-code"
+)
+
 // Run checks git, gh (installed and authenticated) and claude (installed
 // and logged in).
 func Run(ctx context.Context, run Runner) []Result {
@@ -40,11 +48,7 @@ func Run(ctx context.Context, run Runner) []Result {
 // Logins checks only the gh and claude logins, which can expire while Ghost
 // runs. Fixes name the login command to run.
 func Logins(ctx context.Context, run Runner) []Result {
-	r := ghLogin(ctx, run)
-	if !r.OK {
-		r.Fix = "run gh auth login"
-	}
-	return []Result{r, claudeLogin(ctx, run)}
+	return []Result{ghLogin(ctx, run), claudeLogin(ctx, run)}
 }
 
 func AllOK(rs []Result) bool {
@@ -63,7 +67,7 @@ func version(ctx context.Context, run Runner, name, fix string) Result {
 	if err != nil {
 		detail := err.Error()
 		if errors.Is(err, exec.ErrNotFound) {
-			detail = "not found on PATH"
+			detail = NotFound
 		}
 		return Result{Name: name, Detail: detail, Fix: fix}
 	}
@@ -71,30 +75,32 @@ func version(ctx context.Context, run Runner, name, fix string) Result {
 }
 
 func gh(ctx context.Context, run Runner) Result {
-	r := version(ctx, run, "gh", "install gh: https://cli.github.com")
+	r := version(ctx, run, "gh", ghInstall)
 	if !r.OK {
 		return r
 	}
 	if l := ghLogin(ctx, run); !l.OK {
-		l.Fix = "run `gh auth status` for details, or `gh auth login`"
 		return l
 	}
 	return r
 }
 
-// ghLogin runs gh auth status. On failure Detail is gh's own reason, and
-// the caller sets the Fix.
+// ghLogin runs gh auth status. On failure Detail is gh's own reason, or
+// NotFound when gh isn't installed.
 func ghLogin(ctx context.Context, run Runner) Result {
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
 	if out, err := run(ctx, "gh", "auth", "status"); err != nil {
-		return Result{Name: "gh", Detail: ghReason(out)}
+		if errors.Is(err, exec.ErrNotFound) {
+			return Result{Name: "gh", Detail: NotFound, Fix: ghInstall}
+		}
+		return Result{Name: "gh", Detail: ghReason(out), Fix: "run gh auth login"}
 	}
 	return Result{Name: "gh", OK: true, Detail: "logged in"}
 }
 
 func claude(ctx context.Context, run Runner) Result {
-	r := version(ctx, run, "claude", "install Claude Code: https://docs.claude.com/en/docs/claude-code")
+	r := version(ctx, run, "claude", claudeInstall)
 	if !r.OK {
 		return r
 	}
@@ -112,6 +118,9 @@ func claudeLogin(ctx context.Context, run Runner) Result {
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
 	out, err := run(ctx, "claude", "auth", "status", "--json")
+	if errors.Is(err, exec.ErrNotFound) {
+		return Result{Name: "claude", Detail: NotFound, Fix: claudeInstall}
+	}
 	// The CLI prints its status as JSON whether or not it exits 0 (logged
 	// out exits 1), so read that first. Output is combined, so skip anything
 	// printed before the object.

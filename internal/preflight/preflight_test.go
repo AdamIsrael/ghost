@@ -180,3 +180,21 @@ func TestLoginsGhReasonFromMarkedLine(t *testing.T) {
 		t.Errorf("gh detail = %q", got.Detail)
 	}
 }
+
+func TestLoginsMissingBinary(t *testing.T) {
+	notFound := &exec.Error{Name: "x", Err: exec.ErrNotFound}
+	rs := Logins(context.Background(), fake(map[string]error{"gh auth status": notFound, "claude auth status --json": notFound}))
+	if r := find(rs, "gh"); r.OK || r.Detail != NotFound || r.Fix != "install gh: https://cli.github.com" {
+		t.Errorf("gh = %+v", r)
+	}
+	if r := find(rs, "claude"); r.OK || r.Detail != NotFound || !strings.HasPrefix(r.Fix, "install Claude Code") {
+		t.Errorf("claude = %+v", r)
+	}
+}
+
+func TestRunGhLoginFixPlain(t *testing.T) {
+	rs := Run(context.Background(), fake(map[string]error{"gh auth status": errors.New("exit 1")}))
+	if r := find(rs, "gh"); r.Fix != "run gh auth login" {
+		t.Errorf("fix = %q", r.Fix)
+	}
+}
