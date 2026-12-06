@@ -30,7 +30,11 @@ func (e *Engine) maybeCheckLogins(ctx context.Context) {
 	go func() {
 		defer e.wg.Done()
 		defer e.loginMu.Unlock()
-		e.setLogins(e.d.CheckLogins(ctx))
+		rs := e.d.CheckLogins(ctx)
+		if ctx.Err() != nil {
+			return // shutdown killed the commands: their failure says nothing about the logins
+		}
+		e.setLogins(rs)
 	}()
 }
 
@@ -64,7 +68,11 @@ func (e *Engine) setLogins(rs []preflight.Result) {
 func (e *Engine) loginHold() (string, bool) {
 	for _, r := range e.logins {
 		if !r.OK {
-			return fmt.Sprintf("%s is not logged in (%s)", r.Name, r.Fix), true
+			what := "is not logged in"
+			if r.Detail == preflight.NotFound {
+				what = "is not found on PATH"
+			}
+			return fmt.Sprintf("%s %s (%s)", r.Name, what, r.Fix), true
 		}
 	}
 	return "", false
