@@ -615,6 +615,7 @@ func (m Model) render() string {
 		snap := m.snap
 		si.SpendUSD, si.MaxDailyUSD = snap.SpendTodayUSD, snap.MaxDailyUSD
 		si.Running, si.Queued, si.Paused, si.BudgetPaused = snap.Running, snap.Queued, snap.Paused, snap.BudgetPaused
+		si.Checks = latestChecks(si.Checks, snap.Logins)
 	}
 	bottom := m.sty.renderStatusBar(si, m.width)
 	bodyH := m.height - 2
@@ -851,4 +852,18 @@ func (m Model) postAs(p github.PR, reviewID int64, event string) tea.Cmd {
 		}
 		return engineDoneMsg{what: "post", pr: ref, ok: "posted " + ref + ": " + out}
 	}
+}
+
+// latestChecks is the startup checks with each one the engine has re-checked
+// since (the gh and claude logins) replaced by its latest result.
+func latestChecks(startup, latest []preflight.Result) []preflight.Result {
+	out := append([]preflight.Result(nil), startup...)
+	for _, l := range latest {
+		for i := range out {
+			if out[i].Name == l.Name {
+				out[i] = l
+			}
+		}
+	}
+	return out
 }
