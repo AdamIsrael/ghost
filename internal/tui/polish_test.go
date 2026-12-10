@@ -50,23 +50,68 @@ func TestRefreshWhenPollingDisabled(t *testing.T) {
 	}
 }
 
-func TestLongBodyShowsMoreMarker(t *testing.T) {
+// longBodyPR has a 50-paragraph body, "line 0" through "line 49".
+func longBodyPR() github.PR {
 	pr := samplePR(1, "t")
 	var body []string
 	for i := 0; i < 50; i++ {
 		body = append(body, fmt.Sprintf("line %d", i))
 	}
 	pr.Body = strings.Join(body, "\n\n")
-	out := ansi.Strip(renderDetailNow(testStyles, &pr, engine.PRState{}, 80, 20))
-	if !strings.Contains(out, "more lines (o opens the PR)") {
-		t.Errorf("clipped body needs a marker:\n%s", out)
+	return pr
+}
+
+func TestRenderDetailScrollIndicator(t *testing.T) {
+	pr := longBodyPR()
+	out := ansi.Strip(renderDetailAt(testStyles, &pr, engine.PRState{}, 0, 80, 20))
+	ls := strings.Split(out, "\n")
+	if len(ls) != 20 {
+		t.Fatalf("height = %d", len(ls))
 	}
+	if last := ls[19]; !strings.Contains(last, "↓ ") || !strings.Contains(last, " more") {
+		t.Errorf("clipped pane needs a ↓ N more indicator, last line %q", last)
+	}
+	if strings.Contains(out, "o opens the PR") {
+		t.Errorf("old truncation marker still drawn:\n%s", out)
+	}
+	out = ansi.Strip(renderDetailAt(testStyles, &pr, engine.PRState{}, 5, 80, 20))
+	if strings.Contains(strings.Split(out, "\n")[0], "o/r#1") || strings.Contains(out, "line 0\n") {
+		t.Errorf("scroll 5 should move the heading and line 0 off the top:\n%s", out)
+	}
+}
+
+func TestRenderDetailClampsScroll(t *testing.T) {
+	pr := longBodyPR()
+	out := ansi.Strip(renderDetailAt(testStyles, &pr, engine.PRState{}, 10000, 80, 20))
 	if n := len(strings.Split(out, "\n")); n != 20 {
 		t.Errorf("height = %d", n)
 	}
+	if strings.Contains(out, "↓") || !strings.Contains(out, "line 49") {
+		t.Errorf("scroll past the end should clamp to the bottom:\n%s", out)
+	}
+	if neg, zero := renderDetailAt(testStyles, &pr, engine.PRState{}, -3, 80, 20), renderDetailAt(testStyles, &pr, engine.PRState{}, 0, 80, 20); neg != zero {
+		t.Error("negative scroll should clamp to the top")
+	}
+}
+
+func TestRenderDetailNoIndicatorWhenFits(t *testing.T) {
+	pr := samplePR(1, "t")
 	pr.Body = "short"
-	if strings.Contains(ansi.Strip(renderDetailNow(testStyles, &pr, engine.PRState{}, 80, 20)), "more lines") {
-		t.Error("no marker when the body fits")
+	a := renderDetailAt(testStyles, &pr, engine.PRState{}, 0, 80, 20)
+	b := renderDetailAt(testStyles, &pr, engine.PRState{}, 7, 80, 20)
+	if strings.Contains(ansi.Strip(a), "↓") {
+		t.Errorf("no indicator when the pane fits:\n%s", ansi.Strip(a))
+	}
+	if a != b {
+		t.Error("scroll should do nothing when the pane fits")
+	}
+}
+
+func TestMaxDetailScroll(t *testing.T) {
+	for _, c := range []struct{ total, height, want int }{{10, 20, 0}, {20, 20, 0}, {50, 20, 30}} {
+		if got := maxDetailScroll(c.total, c.height); got != c.want {
+			t.Errorf("maxDetailScroll(%d, %d) = %d, want %d", c.total, c.height, got, c.want)
+		}
 	}
 }
 
@@ -86,7 +131,7 @@ func TestDeletedViewCountsCleared(t *testing.T) {
 	m := send(t, New(Options{Views: managed, SaveViews: s.save, Agents: []string{"claude"}}),
 		tea.WindowSizeMsg{Width: 140, Height: 20},
 		result("Team", samplePR(1, "a"), samplePR(2, "b")))
-	m = sendKeys(m, key("l"), key("d"), key("y")) // delete Team
+	m = sendKeys(m, key("tab"), key("d"), key("y")) // delete Team
 	m = sendKeys(m, key("n"))
 	keys := append(typed("Team"), tab)
 	keys = append(keys, typed("other")...)

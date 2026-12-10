@@ -51,7 +51,7 @@ func TestRenderFilterBar(t *testing.T) {
 
 func TestRenderListScrollsToCursor(t *testing.T) {
 	prs := []github.PR{samplePR(1, "one"), samplePR(2, "two"), samplePR(3, "three"), samplePR(4, "four")}
-	ls := lines(testStyles.renderList(prs, 3, 50, 2, ""))
+	ls := lines(testStyles.renderList(prs, 3, 50, 2, "", true))
 	if len(ls) != 2 || !strings.Contains(ls[0], "three") || !strings.Contains(ls[1], "four") {
 		t.Errorf("list = %q", ls)
 	}
@@ -61,7 +61,7 @@ func TestRenderListScrollsToCursor(t *testing.T) {
 }
 
 func TestRenderListEmpty(t *testing.T) {
-	ls := lines(testStyles.renderList(nil, 0, 30, 3, "No pull requests"))
+	ls := lines(testStyles.renderList(nil, 0, 30, 3, "No pull requests", true))
 	if len(ls) != 3 || !strings.Contains(ls[0], "No pull requests") {
 		t.Errorf("empty list = %q", ls)
 	}
@@ -176,7 +176,7 @@ func TestRenderStripsControlAndEscapeSequences(t *testing.T) {
 	pr.Body = "x\x1bP tmux;\x1b\x1b]52;c;ZXZpbA==\x07\x1b\\ y\tz"
 	pr.Author = "bad\nactor"
 	for name, raw := range map[string]string{
-		"row":    testStyles.renderRow(pr, 80, false),
+		"row":    testStyles.renderRow(pr, 80, false, true),
 		"detail": renderDetailNow(testStyles, &pr, engine.PRState{}, 80, 20),
 	} {
 		if strings.ContainsAny(raw, "\r\x07") || strings.Contains(raw, "\x9b") || strings.Contains(raw, "\u009b") || strings.Contains(raw, "\x1b[8m") || strings.Contains(raw, "\x1bP") || strings.Contains(raw, "\x1b]52") {
@@ -207,32 +207,37 @@ func TestRenderFilterBarMarksTruncatedViews(t *testing.T) {
 // renderDetailNow renders pr's description synchronously, as the model does
 // in the background.
 func renderDetailNow(sty styles, pr *github.PR, rs engine.PRState, width, height int) string {
+	return renderDetailAt(sty, pr, rs, 0, width, height)
+}
+
+// renderDetailAt is renderDetailNow scrolled down by scroll lines.
+func renderDetailAt(sty styles, pr *github.PR, rs engine.PRState, scroll, width, height int) string {
 	var desc []prbody.Line
 	if pr != nil {
 		desc = prbody.Render(clean(pr.Body), width)
 	}
-	return sty.renderDetail(pr, rs, desc, true, "", testNow, width, height)
+	return sty.renderDetail(pr, rs, desc, true, "", testNow, scroll, width, height)
 }
 
 // #30: new commits since your review mark the row (+, bold status) and
 // add a line to the detail pane.
 func TestNewCommitsSinceMyReview(t *testing.T) {
 	pr := samplePR(1, "T") // head abc1234def
-	plain := ansi.Strip(tokyo.renderRow(pr, 80, false))
+	plain := ansi.Strip(tokyo.renderRow(pr, 80, false, true))
 	if !strings.HasPrefix(plain, " ● Ready") {
 		t.Errorf("never-reviewed row = %q", plain)
 	}
 	pr.MyReviewState, pr.MyReviewSHA = "APPROVED", pr.HeadSHA
-	if got := ansi.Strip(tokyo.renderRow(pr, 80, false)); got != plain || sinceMyReview(pr) != "" {
+	if got := ansi.Strip(tokyo.renderRow(pr, 80, false, true)); got != plain || sinceMyReview(pr) != "" {
 		t.Errorf("reviewed-at-head row = %q, detail %q", got, sinceMyReview(pr))
 	}
 
 	pr.MyReviewSHA = "9f3c2a1b7e"
-	row := tokyo.renderRow(pr, 80, false)
+	row := tokyo.renderRow(pr, 80, false, true)
 	if got := ansi.Strip(row); !strings.HasPrefix(got, "+● Ready") {
 		t.Errorf("row = %q", got)
 	}
-	if !strings.HasPrefix(row, "\x1b[1;") || strings.HasPrefix(tokyo.renderRow(samplePR(1, "T"), 80, false), "\x1b[1;") {
+	if !strings.HasPrefix(row, "\x1b[1;") || strings.HasPrefix(tokyo.renderRow(samplePR(1, "T"), 80, false, true), "\x1b[1;") {
 		t.Errorf("only the marked row's status should be bold: %q", row)
 	}
 	for _, c := range []struct{ state, sha, want string }{
@@ -278,7 +283,7 @@ func TestThreadLines(t *testing.T) {
 		t.Error("detail without threads shows Open threads")
 	}
 	pr.OpenThreads = open
-	out := ansi.Strip(testStyles.renderDetail(&pr, engine.PRState{Threads: ts, ThreadsHold: true}, nil, true, "", testNow, 80, 40))
+	out := ansi.Strip(testStyles.renderDetail(&pr, engine.PRState{Threads: ts, ThreadsHold: true}, nil, true, "", testNow, 0, 80, 40))
 	if !strings.Contains(out, "Open threads (3)") || !strings.Contains(out, "parser.go:42") || !strings.Contains(out, "holds auto-approve") {
 		t.Errorf("detail missing threads:\n%s", out)
 	}
@@ -330,5 +335,21 @@ func TestThreadLinesFileLevelAndWidePaths(t *testing.T) {
 		"  ✓ README.md  nit       still there"
 	if got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestRenderRowDimsSelectionWithoutFocus(t *testing.T) {
+	pr := samplePR(1, "one")
+	focused := testStyles.renderRow(pr, 50, true, true)
+	unfocused := testStyles.renderRow(pr, 50, true, false)
+	plain := testStyles.renderRow(pr, 50, false, true)
+	if focused == unfocused {
+		t.Error("the selected row should lose its highlight when the list doesn't have focus")
+	}
+	if unfocused == plain {
+		t.Error("the selected row should still stand out when the list doesn't have focus")
+	}
+	if ansi.Strip(unfocused) != ansi.Strip(focused) {
+		t.Errorf("only styling should change: %q vs %q", ansi.Strip(unfocused), ansi.Strip(focused))
 	}
 }

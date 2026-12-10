@@ -61,6 +61,14 @@ type Engine interface {
 	ApproveByHand(ctx context.Context, repo string, number int, headSHA string) error
 }
 
+// pane is the part of the screen the arrow keys act on.
+type pane int
+
+const (
+	paneList pane = iota
+	paneDetail
+)
+
 type Model struct {
 	opts     Options
 	active   int
@@ -74,6 +82,11 @@ type Model struct {
 	height   int
 	snap     engine.Snapshot // cached; refreshed on updates, never in View
 	prState  engine.PRState  // selected PR's state, cached likewise
+
+	// focus is the pane up/down/PgUp/PgDn act on; detailScroll is how far
+	// the details pane is scrolled, reset whenever the selection changes.
+	focus        pane
+	detailScroll int
 
 	themes    *theme.Registry
 	palette   theme.Palette
@@ -259,6 +272,48 @@ func (m *Model) renderBody() tea.Cmd {
 	return func() tea.Msg { return bodyMsg{key, prbody.Render(clean(key.body), key.width)} }
 }
 
+// detailFocused reports whether the arrow keys scroll the details pane: it
+// has focus and is on screen.
+func (m Model) detailFocused() bool {
+	return m.focus == paneDetail && m.detailWidth() >= minDetailWidth
+}
+
+// page is how far PgUp/PgDn move in the focused pane: the body height, less
+// the details pane's "↓ N more" row when it has focus.
+func (m Model) page() int {
+	h := m.height - 2
+	if m.detailFocused() {
+		h--
+	}
+	return max(h, 1)
+}
+
+// move scrolls the details pane by delta lines when it has focus, and moves
+// the PR cursor otherwise (starting the new PR's details at the top).
+func (m *Model) move(delta int) {
+	if m.detailFocused() {
+		limit := maxDetailScroll(len(m.detailContent()), m.height-2)
+		m.detailScroll = min(max(m.detailScroll+delta, 0), limit)
+		return
+	}
+	c := min(max(m.cursor+delta, 0), max(len(m.currentPRs())-1, 0))
+	if c != m.cursor {
+		m.cursor, m.detailScroll = c, 0
+	}
+}
+
+// detailContent is every line of the selected PR's details pane at its
+// current width, as render draws it.
+func (m Model) detailContent() []string {
+	pr := m.selectedPR()
+	var desc []prbody.Line
+	ready := false
+	if pr != nil {
+		desc, ready = m.bodies[bodyKey{pr.Body, m.detailWidth()}]
+	}
+	return m.sty.detailLines(pr, m.prState, desc, ready, m.opts.LogPath, time.Now(), m.detailWidth())
+}
+
 func (m Model) detailWidth() int { return m.width - max(m.width*2/5, 20) - 1 }
 
 func (m *Model) refresh() {
@@ -295,6 +350,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			delete(m.errs, msg.View)
 		}
+		before := m.selectedPR()
 		// A failed poll (error, no PRs) keeps the last good results.
 		if msg.Err == nil || msg.PRs != nil {
 			// Non-nil marks the view as polled, so an empty result reads
@@ -307,6 +363,11 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.more[msg.View] = msg.Truncated
 		}
 		m.clampCursor()
+		// The cursor is an index, so a reordered or shrunk view can put a
+		// different PR under it: show that PR from the top, header first.
+		if after := m.selectedPR(); before == nil || after == nil || before.Repo != after.Repo || before.Number != after.Number {
+			m.detailScroll = 0
+		}
 		return m, waitForResult(m.opts.Results)
 	case changeMsg:
 		return m, waitForChange(m.opts.Engine)
@@ -384,22 +445,28 @@ func (m Model) handleKey(k string) (tea.Model, tea.Cmd) {
 	switch k {
 	case "q", "ctrl+c":
 		return m, tea.Quit
-	case "right", "l", "tab":
+	case "tab":
 		if n > 0 {
-			m.active, m.cursor = (m.active+1)%n, 0
+			m.active, m.cursor, m.detailScroll = (m.active+1)%n, 0, 0
 		}
-	case "left", "h", "shift+tab":
+	case "shift+tab":
 		if n > 0 {
-			m.active, m.cursor = (m.active-1+n)%n, 0
+			m.active, m.cursor, m.detailScroll = (m.active-1+n)%n, 0, 0
 		}
+	case "right", "l":
+		if m.detailWidth() >= minDetailWidth {
+			m.focus = paneDetail
+		}
+	case "left", "h":
+		m.focus = paneList
 	case "down", "j":
-		if m.cursor < len(m.currentPRs())-1 {
-			m.cursor++
-		}
+		m.move(1)
 	case "up", "k":
-		if m.cursor > 0 {
-			m.cursor--
-		}
+		m.move(-1)
+	case "pgdown":
+		m.move(m.page())
+	case "pgup":
+		m.move(-m.page())
 	case "R":
 		switch {
 		case m.opts.PollNow != nil:
@@ -629,18 +696,24 @@ func (m Model) render() string {
 	listW := max(m.width*2/5, 20)
 	detailW := m.detailWidth()
 	if detailW < minDetailWidth {
-		list := m.sty.renderList(m.currentPRs(), m.cursor, m.width, bodyH, m.emptyMessage())
+		list := m.sty.renderList(m.currentPRs(), m.cursor, m.width, bodyH, m.emptyMessage(), true)
 		return lipgloss.JoinVertical(lipgloss.Left, top, list, bottom)
 	}
-	list := m.sty.renderList(m.currentPRs(), m.cursor, listW, bodyH, m.emptyMessage())
-	sep := strings.TrimSuffix(strings.Repeat("│\n", bodyH), "\n")
+	list := m.sty.renderList(m.currentPRs(), m.cursor, listW, bodyH, m.emptyMessage(), !m.detailFocused())
+	// The focused pane shows in the divider: heavy and in the heading color
+	// while the details pane has focus.
+	bar, sepStyle := "│", m.sty.border
+	if m.detailFocused() {
+		bar, sepStyle = "┃", m.sty.heading
+	}
+	sep := strings.TrimSuffix(strings.Repeat(bar+"\n", bodyH), "\n")
 	var desc []prbody.Line
 	ready := false
 	if pr := m.selectedPR(); pr != nil {
 		desc, ready = m.bodies[bodyKey{pr.Body, detailW}]
 	}
-	detail := m.sty.renderDetail(m.selectedPR(), st, desc, ready, m.opts.LogPath, time.Now(), detailW, bodyH)
-	body := lipgloss.JoinHorizontal(lipgloss.Top, list, m.sty.border.Render(sep), detail)
+	detail := m.sty.renderDetail(m.selectedPR(), st, desc, ready, m.opts.LogPath, time.Now(), m.detailScroll, detailW, bodyH)
+	body := lipgloss.JoinHorizontal(lipgloss.Top, list, sepStyle.Render(sep), detail)
 	return lipgloss.JoinVertical(lipgloss.Left, top, body, bottom)
 }
 
@@ -675,7 +748,7 @@ func (m Model) handleFormKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		m.views, m.form = views, nil
 		m.forgetGoneViews(f.editing)
-		m.active, m.cursor = idx, 0
+		m.active, m.cursor, m.detailScroll = idx, 0, 0
 		m.flash = ""
 		if v.AutoReview {
 			m.flash = fmt.Sprintf("saved %q; auto-review is on, so matching PRs will be reviewed (and charged) from now on", v.Name)
@@ -747,7 +820,7 @@ func (m Model) handleConfirmKey(k string) (tea.Model, tea.Cmd) {
 	if m.active >= len(views) {
 		m.active = max(len(views)-1, 0)
 	}
-	m.cursor = 0
+	m.cursor, m.detailScroll = 0, 0
 	return m, nil
 }
 

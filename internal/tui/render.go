@@ -97,7 +97,7 @@ func (sty styles) renderFilterBar(views []config.View, active int, counts map[st
 	if hi < len(views) {
 		parts = append(parts, sty.muted.Render("›"))
 	}
-	return fit(strings.Join(parts, " ")+"  "+sty.muted.Render("←/→ switch · n new · e edit · d delete · o open · r review · P post · a approve · p pause · R refresh · t theme · q quit"), width)
+	return fit(strings.Join(parts, " ")+"  "+sty.muted.Render("tab view · ←/→ pane · n new · e edit · d delete · o open · r review · P post · a approve · p pause · R refresh · t theme · q quit"), width)
 }
 
 func sum(xs []int) int {
@@ -108,7 +108,9 @@ func sum(xs []int) int {
 	return t
 }
 
-func (sty styles) renderRow(pr github.PR, width int, sel bool) string {
+// renderRow draws one PR in the list. sel marks the cursor's row; focused is
+// false while the details pane has focus, which dims the selection to bold.
+func (sty styles) renderRow(pr github.PR, width int, sel, focused bool) string {
 	st := pr.Status()
 	// A leading + (and bold status) marks new commits since your review.
 	mark := " "
@@ -117,7 +119,9 @@ func (sty styles) renderRow(pr github.PR, width int, sel bool) string {
 		mark, headStyle = "+", headStyle.Bold(true)
 	}
 	head := fmt.Sprintf("%s%s %-17s", mark, st.Icon(), st)
-	if sel {
+	if sel && !focused {
+		headStyle, restStyle = lipgloss.NewStyle().Bold(true), restStyle.Bold(true)
+	} else if sel {
 		// Status colors aren't contrast-checked against the selection color,
 		// so the selected row's status uses the foreground (bold) instead.
 		headStyle, restStyle = sty.onSelection(lipgloss.NewStyle().Bold(true)), sty.onSelection(restStyle)
@@ -143,7 +147,7 @@ func (sty styles) ciStyled(state string) string {
 	return label
 }
 
-func (sty styles) renderList(prs []github.PR, cursor, width, height int, empty string) string {
+func (sty styles) renderList(prs []github.PR, cursor, width, height int, empty string, focused bool) string {
 	if len(prs) == 0 {
 		// Wrap: an explanation (e.g. why GitHub returned nothing) can be
 		// longer than the pane is wide.
@@ -159,7 +163,7 @@ func (sty styles) renderList(prs []github.PR, cursor, width, height int, empty s
 	}
 	var ls []string
 	for i := start; i < len(prs) && i < start+height; i++ {
-		ls = append(ls, sty.renderRow(prs[i], width, i == cursor))
+		ls = append(ls, sty.renderRow(prs[i], width, i == cursor, focused))
 	}
 	return block(ls, width, height)
 }
@@ -185,13 +189,31 @@ func reviewLabel(decision string) string {
 	return strings.ToLower(strings.ReplaceAll(decision, "_", " "))
 }
 
-// renderDetail draws the selected PR. desc is its rendered description;
-// ready is false while it's still being rendered. logPath is where the full
-// audit messages are logged ("" = nowhere). now is the clock the PR's
-// opened/updated times are shown against.
-func (sty styles) renderDetail(pr *github.PR, rs engine.PRState, desc []prbody.Line, ready bool, logPath string, now time.Time, width, height int) string {
+// renderDetail draws the selected PR's detail lines (see detailLines) from
+// line scroll on, clamped so the pane never scrolls past its content. When
+// lines remain below, the last row says how many.
+func (sty styles) renderDetail(pr *github.PR, rs engine.PRState, desc []prbody.Line, ready bool, logPath string, now time.Time, scroll, width, height int) string {
+	ls := sty.detailLines(pr, rs, desc, ready, logPath, now, width)
+	scroll = min(max(scroll, 0), maxDetailScroll(len(ls), height))
+	ls = ls[scroll:]
+	if len(ls) > height {
+		hidden := len(ls) - (height - 1)
+		ls = append(ls[:height-1:height-1], sty.muted.Render(fmt.Sprintf("↓ %d more", hidden)))
+	}
+	return block(ls, width, height)
+}
+
+// maxDetailScroll is the furthest a pane of height rows showing total lines
+// can scroll: 0 when everything fits.
+func maxDetailScroll(total, height int) int { return max(total-height, 0) }
+
+// detailLines builds every line of the selected PR's detail pane. desc is its
+// rendered description; ready is false while it's still being rendered.
+// logPath is where the full audit messages are logged ("" = nowhere). now is
+// the clock the PR's opened/updated times are shown against.
+func (sty styles) detailLines(pr *github.PR, rs engine.PRState, desc []prbody.Line, ready bool, logPath string, now time.Time, width int) []string {
 	if pr == nil {
-		return block([]string{sty.muted.Render("No pull request selected")}, width, height)
+		return []string{sty.muted.Render("No pull request selected")}
 	}
 	st := pr.Status()
 	sha := cleanLine(pr.HeadSHA)
@@ -227,17 +249,11 @@ func (sty styles) renderDetail(pr *github.PR, rs engine.PRState, desc []prbody.L
 	} else if len(desc) == 0 {
 		ls = append(ls, sty.muted.Render("(no description)"))
 	} else {
-		lines := make([]string, len(desc))
-		for i, l := range desc {
-			lines[i] = sty.descLine(l)
+		for _, l := range desc {
+			ls = append(ls, sty.descLine(l))
 		}
-		if room := height - len(ls); room > 0 && len(lines) > room {
-			hidden := len(lines) - (room - 1)
-			lines = append(lines[:room-1], sty.muted.Render(fmt.Sprintf("… %d more lines (o opens the PR)", hidden)))
-		}
-		ls = append(ls, lines...)
 	}
-	return block(ls, width, height)
+	return ls
 }
 
 type statusInfo struct {
