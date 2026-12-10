@@ -67,7 +67,7 @@ func TestNewView(t *testing.T) {
 
 func TestEditView(t *testing.T) {
 	s := &viewSaver{}
-	m := sendKeys(viewsModel(t, s, managed), key("l"), key("e")) // select Team
+	m := sendKeys(viewsModel(t, s, managed), key("tab"), key("e")) // select Team
 	if !strings.Contains(screen(m), `Edit view "Team"`) {
 		t.Fatalf("edit form not shown:\n%s", screen(m))
 	}
@@ -92,7 +92,7 @@ func TestConfigViewIsReadOnly(t *testing.T) {
 
 func TestDeleteViewConfirm(t *testing.T) {
 	s := &viewSaver{}
-	m := sendKeys(viewsModel(t, s, managed), key("l"), key("d"))
+	m := sendKeys(viewsModel(t, s, managed), key("tab"), key("d"))
 	if !strings.Contains(screen(m), `Delete view "Team"? y/n`) {
 		t.Fatalf("no confirmation:\n%s", screen(m))
 	}

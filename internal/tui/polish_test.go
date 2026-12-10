@@ -131,7 +131,7 @@ func TestDeletedViewCountsCleared(t *testing.T) {
 	m := send(t, New(Options{Views: managed, SaveViews: s.save, Agents: []string{"claude"}}),
 		tea.WindowSizeMsg{Width: 140, Height: 20},
 		result("Team", samplePR(1, "a"), samplePR(2, "b")))
-	m = sendKeys(m, key("l"), key("d"), key("y")) // delete Team
+	m = sendKeys(m, key("tab"), key("d"), key("y")) // delete Team
 	m = sendKeys(m, key("n"))
 	keys := append(typed("Team"), tab)
 	keys = append(keys, typed("other")...)

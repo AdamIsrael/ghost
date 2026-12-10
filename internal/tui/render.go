@@ -97,7 +97,7 @@ func (sty styles) renderFilterBar(views []config.View, active int, counts map[st
 	if hi < len(views) {
 		parts = append(parts, sty.muted.Render("›"))
 	}
-	return fit(strings.Join(parts, " ")+"  "+sty.muted.Render("←/→ switch · n new · e edit · d delete · o open · r review · P post · a approve · p pause · R refresh · t theme · q quit"), width)
+	return fit(strings.Join(parts, " ")+"  "+sty.muted.Render("tab view · ←/→ pane · n new · e edit · d delete · o open · r review · P post · a approve · p pause · R refresh · t theme · q quit"), width)
 }
 
 func sum(xs []int) int {

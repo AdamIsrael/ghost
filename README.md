@@ -79,8 +79,10 @@ The detail pane also shows the PR's description with its Markdown and HTML forma
 
 | Key | Action |
 |---|---|
-| `←` `→` / `h` `l` / `tab` | Switch view |
-| `↑` `↓` / `j` `k` | Move through PRs |
+| `tab` / `shift+tab` | Switch view |
+| `←` `→` / `h` `l` | Move focus between the PR list and the details pane |
+| `↑` `↓` / `j` `k` | Move through PRs, or scroll the details pane when it has focus |
+| `PgUp` `PgDn` | Move a page through PRs, or scroll the details pane a page |
 | `o` / `enter` | Open the PR in your browser |
 | `r` | Review the selected PR now, even if its CI is red or pending. Ghost confirms it's queued, and if it can't start yet (paused, daily budget reached, or `max_concurrent_reviews` busy) it says why |
 | `P` | Post the selected PR's pending review |
