@@ -207,11 +207,16 @@ func TestRenderFilterBarMarksTruncatedViews(t *testing.T) {
 // renderDetailNow renders pr's description synchronously, as the model does
 // in the background.
 func renderDetailNow(sty styles, pr *github.PR, rs engine.PRState, width, height int) string {
+	return renderDetailAt(sty, pr, rs, 0, width, height)
+}
+
+// renderDetailAt is renderDetailNow scrolled down by scroll lines.
+func renderDetailAt(sty styles, pr *github.PR, rs engine.PRState, scroll, width, height int) string {
 	var desc []prbody.Line
 	if pr != nil {
 		desc = prbody.Render(clean(pr.Body), width)
 	}
-	return sty.renderDetail(pr, rs, desc, true, "", testNow, width, height)
+	return sty.renderDetail(pr, rs, desc, true, "", testNow, scroll, width, height)
 }
 
 // #30: new commits since your review mark the row (+, bold status) and
@@ -278,7 +283,7 @@ func TestThreadLines(t *testing.T) {
 		t.Error("detail without threads shows Open threads")
 	}
 	pr.OpenThreads = open
-	out := ansi.Strip(testStyles.renderDetail(&pr, engine.PRState{Threads: ts, ThreadsHold: true}, nil, true, "", testNow, 80, 40))
+	out := ansi.Strip(testStyles.renderDetail(&pr, engine.PRState{Threads: ts, ThreadsHold: true}, nil, true, "", testNow, 0, 80, 40))
 	if !strings.Contains(out, "Open threads (3)") || !strings.Contains(out, "parser.go:42") || !strings.Contains(out, "holds auto-approve") {
 		t.Errorf("detail missing threads:\n%s", out)
 	}

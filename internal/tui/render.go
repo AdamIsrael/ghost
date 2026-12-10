@@ -185,13 +185,31 @@ func reviewLabel(decision string) string {
 	return strings.ToLower(strings.ReplaceAll(decision, "_", " "))
 }
 
-// renderDetail draws the selected PR. desc is its rendered description;
-// ready is false while it's still being rendered. logPath is where the full
-// audit messages are logged ("" = nowhere). now is the clock the PR's
-// opened/updated times are shown against.
-func (sty styles) renderDetail(pr *github.PR, rs engine.PRState, desc []prbody.Line, ready bool, logPath string, now time.Time, width, height int) string {
+// renderDetail draws the selected PR's detail lines (see detailLines) from
+// line scroll on, clamped so the pane never scrolls past its content. When
+// lines remain below, the last row says how many.
+func (sty styles) renderDetail(pr *github.PR, rs engine.PRState, desc []prbody.Line, ready bool, logPath string, now time.Time, scroll, width, height int) string {
+	ls := sty.detailLines(pr, rs, desc, ready, logPath, now, width)
+	scroll = min(max(scroll, 0), maxDetailScroll(len(ls), height))
+	ls = ls[scroll:]
+	if len(ls) > height {
+		hidden := len(ls) - (height - 1)
+		ls = append(ls[:height-1:height-1], sty.muted.Render(fmt.Sprintf("↓ %d more", hidden)))
+	}
+	return block(ls, width, height)
+}
+
+// maxDetailScroll is the furthest a pane of height rows showing total lines
+// can scroll: 0 when everything fits.
+func maxDetailScroll(total, height int) int { return max(total-height, 0) }
+
+// detailLines builds every line of the selected PR's detail pane. desc is its
+// rendered description; ready is false while it's still being rendered.
+// logPath is where the full audit messages are logged ("" = nowhere). now is
+// the clock the PR's opened/updated times are shown against.
+func (sty styles) detailLines(pr *github.PR, rs engine.PRState, desc []prbody.Line, ready bool, logPath string, now time.Time, width int) []string {
 	if pr == nil {
-		return block([]string{sty.muted.Render("No pull request selected")}, width, height)
+		return []string{sty.muted.Render("No pull request selected")}
 	}
 	st := pr.Status()
 	sha := cleanLine(pr.HeadSHA)
@@ -227,17 +245,11 @@ func (sty styles) renderDetail(pr *github.PR, rs engine.PRState, desc []prbody.L
 	} else if len(desc) == 0 {
 		ls = append(ls, sty.muted.Render("(no description)"))
 	} else {
-		lines := make([]string, len(desc))
-		for i, l := range desc {
-			lines[i] = sty.descLine(l)
+		for _, l := range desc {
+			ls = append(ls, sty.descLine(l))
 		}
-		if room := height - len(ls); room > 0 && len(lines) > room {
-			hidden := len(lines) - (room - 1)
-			lines = append(lines[:room-1], sty.muted.Render(fmt.Sprintf("… %d more lines (o opens the PR)", hidden)))
-		}
-		ls = append(ls, lines...)
 	}
-	return block(ls, width, height)
+	return ls
 }
 
 type statusInfo struct {
