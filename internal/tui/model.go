@@ -73,10 +73,6 @@ type Model struct {
 	opts     Options
 	active   int
 	cursor   int
-	// focus is the pane up/down/PgUp/PgDn act on; detailScroll is how far
-	// the details pane is scrolled, reset whenever the selection changes.
-	focus        pane
-	detailScroll int
 	prs      map[string][]github.PR
 	more     map[string]bool // view → GitHub has more matches than it fetched
 	errs     map[string]error
@@ -86,6 +82,11 @@ type Model struct {
 	height   int
 	snap     engine.Snapshot // cached; refreshed on updates, never in View
 	prState  engine.PRState  // selected PR's state, cached likewise
+
+	// focus is the pane up/down/PgUp/PgDn act on; detailScroll is how far
+	// the details pane is scrolled, reset whenever the selection changes.
+	focus        pane
+	detailScroll int
 
 	themes    *theme.Registry
 	palette   theme.Palette
@@ -695,21 +696,23 @@ func (m Model) render() string {
 	listW := max(m.width*2/5, 20)
 	detailW := m.detailWidth()
 	if detailW < minDetailWidth {
-		list := m.sty.renderList(m.currentPRs(), m.cursor, m.width, bodyH, m.emptyMessage())
+		list := m.sty.renderList(m.currentPRs(), m.cursor, m.width, bodyH, m.emptyMessage(), true)
 		return lipgloss.JoinVertical(lipgloss.Left, top, list, bottom)
 	}
-	list := m.sty.renderList(m.currentPRs(), m.cursor, listW, bodyH, m.emptyMessage())
-	sep := strings.TrimSuffix(strings.Repeat("│\n", bodyH), "\n")
+	list := m.sty.renderList(m.currentPRs(), m.cursor, listW, bodyH, m.emptyMessage(), !m.detailFocused())
+	// The focused pane shows in the divider: heavy and in the heading color
+	// while the details pane has focus.
+	bar, sepStyle := "│", m.sty.border
+	if m.detailFocused() {
+		bar, sepStyle = "┃", m.sty.heading
+	}
+	sep := strings.TrimSuffix(strings.Repeat(bar+"\n", bodyH), "\n")
 	var desc []prbody.Line
 	ready := false
 	if pr := m.selectedPR(); pr != nil {
 		desc, ready = m.bodies[bodyKey{pr.Body, detailW}]
 	}
 	detail := m.sty.renderDetail(m.selectedPR(), st, desc, ready, m.opts.LogPath, time.Now(), m.detailScroll, detailW, bodyH)
-	sepStyle := m.sty.border
-	if m.detailFocused() {
-		sepStyle = m.sty.heading
-	}
 	body := lipgloss.JoinHorizontal(lipgloss.Top, list, sepStyle.Render(sep), detail)
 	return lipgloss.JoinVertical(lipgloss.Left, top, body, bottom)
 }

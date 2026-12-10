@@ -90,14 +90,14 @@ func prWith(st string) github.PR {
 
 func TestRowStatusUsesRoleColor(t *testing.T) {
 	for st, hex := range map[string]string{"ready": "#9ece6a", "failing": "#f7768e", "draft": "#7b81a7"} {
-		if row := tokyo.renderRow(prWith(st), 80, false); !strings.Contains(row, fgSGR(hex)) {
+		if row := tokyo.renderRow(prWith(st), 80, false, true); !strings.Contains(row, fgSGR(hex)) {
 			t.Errorf("%s row missing %s: %q", st, hex, row)
 		}
 	}
 }
 
 func TestSelectedRowKeepsBackgroundAcrossSegments(t *testing.T) {
-	row := tokyo.renderRow(prWith("ready"), 80, true)
+	row := tokyo.renderRow(prWith("ready"), 80, true, true)
 	if strings.Count(row, bgSGR("#292e42")) < 2 {
 		t.Errorf("both the status cell and the title need the selection background: %q", row)
 	}
@@ -150,8 +150,8 @@ func TestDividerUsesBorderRole(t *testing.T) {
 }
 
 func TestSelectedRowStatusUsesForeground(t *testing.T) {
-	plain := tokyo.renderRow(prWith("failing"), 80, false)
-	sel := tokyo.renderRow(prWith("failing"), 80, true)
+	plain := tokyo.renderRow(prWith("failing"), 80, false, true)
+	sel := tokyo.renderRow(prWith("failing"), 80, true, true)
 	if !strings.Contains(plain, fgSGR("#f7768e")) {
 		t.Fatal("unselected row should use the status color")
 	}

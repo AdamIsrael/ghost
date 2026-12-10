@@ -108,7 +108,9 @@ func sum(xs []int) int {
 	return t
 }
 
-func (sty styles) renderRow(pr github.PR, width int, sel bool) string {
+// renderRow draws one PR in the list. sel marks the cursor's row; focused is
+// false while the details pane has focus, which dims the selection to bold.
+func (sty styles) renderRow(pr github.PR, width int, sel, focused bool) string {
 	st := pr.Status()
 	// A leading + (and bold status) marks new commits since your review.
 	mark := " "
@@ -117,7 +119,9 @@ func (sty styles) renderRow(pr github.PR, width int, sel bool) string {
 		mark, headStyle = "+", headStyle.Bold(true)
 	}
 	head := fmt.Sprintf("%s%s %-17s", mark, st.Icon(), st)
-	if sel {
+	if sel && !focused {
+		headStyle, restStyle = lipgloss.NewStyle().Bold(true), restStyle.Bold(true)
+	} else if sel {
 		// Status colors aren't contrast-checked against the selection color,
 		// so the selected row's status uses the foreground (bold) instead.
 		headStyle, restStyle = sty.onSelection(lipgloss.NewStyle().Bold(true)), sty.onSelection(restStyle)
@@ -143,7 +147,7 @@ func (sty styles) ciStyled(state string) string {
 	return label
 }
 
-func (sty styles) renderList(prs []github.PR, cursor, width, height int, empty string) string {
+func (sty styles) renderList(prs []github.PR, cursor, width, height int, empty string, focused bool) string {
 	if len(prs) == 0 {
 		// Wrap: an explanation (e.g. why GitHub returned nothing) can be
 		// longer than the pane is wide.
@@ -159,7 +163,7 @@ func (sty styles) renderList(prs []github.PR, cursor, width, height int, empty s
 	}
 	var ls []string
 	for i := start; i < len(prs) && i < start+height; i++ {
-		ls = append(ls, sty.renderRow(prs[i], width, i == cursor))
+		ls = append(ls, sty.renderRow(prs[i], width, i == cursor, focused))
 	}
 	return block(ls, width, height)
 }

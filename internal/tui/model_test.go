@@ -378,3 +378,18 @@ func TestDetailScrollResetsWhenPollSwapsSelection(t *testing.T) {
 		t.Errorf("a poll that keeps the selection should keep the scroll:\n%s", screen(m))
 	}
 }
+
+func TestDetailFocusHeavyDivider(t *testing.T) {
+	m := scrollModel(t, longPR(1, "First PR"))
+	if out := screen(m); strings.Contains(out, "┃") || !strings.Contains(out, "│") {
+		t.Fatalf("list focus should draw the light divider:\n%s", out)
+	}
+	m = send(t, m, key("right"))
+	if out := screen(m); !strings.Contains(out, "┃") {
+		t.Errorf("details focus should draw the heavy divider:\n%s", out)
+	}
+	m = send(t, m, key("left"))
+	if strings.Contains(screen(m), "┃") {
+		t.Errorf("back on the list, the divider should be light again:\n%s", screen(m))
+	}
+}
