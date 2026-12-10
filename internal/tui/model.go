@@ -349,6 +349,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			delete(m.errs, msg.View)
 		}
+		before := m.selectedPR()
 		// A failed poll (error, no PRs) keeps the last good results.
 		if msg.Err == nil || msg.PRs != nil {
 			// Non-nil marks the view as polled, so an empty result reads
@@ -361,6 +362,11 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.more[msg.View] = msg.Truncated
 		}
 		m.clampCursor()
+		// The cursor is an index, so a reordered or shrunk view can put a
+		// different PR under it: show that PR from the top, header first.
+		if after := m.selectedPR(); before == nil || after == nil || before.Repo != after.Repo || before.Number != after.Number {
+			m.detailScroll = 0
+		}
 		return m, waitForResult(m.opts.Results)
 	case changeMsg:
 		return m, waitForChange(m.opts.Engine)

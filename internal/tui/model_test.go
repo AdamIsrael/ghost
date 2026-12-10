@@ -360,3 +360,21 @@ func TestListPageKeys(t *testing.T) {
 		t.Errorf("pgdown past the end: cursor = %d, want 29", c)
 	}
 }
+
+func TestDetailScrollResetsWhenPollSwapsSelection(t *testing.T) {
+	first, second := longPR(1, "First PR"), longPR(2, "Second PR")
+	m := scrollModel(t, first, second)
+	m = send(t, m, key("right"))
+	m = send(t, m, repeat("j", 5)...)
+	// A poll reorders the view, so the cursor's index now holds PR 2.
+	m = send(t, m, result("Team", second, first))
+	if !strings.Contains(screen(m), "o/r#2  Second PR") {
+		t.Errorf("a poll that changes the selected PR should start its details at the top:\n%s", screen(m))
+	}
+	// A poll that keeps the same PR selected keeps the scroll.
+	m = send(t, m, repeat("j", 5)...)
+	m = send(t, m, result("Team", second, first))
+	if strings.Contains(screen(m), "o/r#2  Second PR") {
+		t.Errorf("a poll that keeps the selection should keep the scroll:\n%s", screen(m))
+	}
+}
