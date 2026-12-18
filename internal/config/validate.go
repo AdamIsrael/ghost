@@ -53,6 +53,14 @@ func (c *Config) Validate() error {
 	if c.MaxPRsPerView < 1 || c.MaxPRsPerView > MaxPRsLimit {
 		add("max_prs_per_view must be from 1 to %d (got %d)", MaxPRsLimit, c.MaxPRsPerView)
 	}
+	for _, r := range []struct {
+		key   string
+		rules ActionRules
+	}{{"disable_approve", c.DisableApprove}, {"disable_request_changes", c.DisableRequestChanges}} {
+		for _, bad := range r.rules.invalid() {
+			add(`%s: %q must be "org:NAME" or "repo:OWNER/NAME"`, r.key, bad)
+		}
+	}
 	if c.AutoApprove.MaxChangedLines < 0 {
 		add("auto_approve.max_changed_lines must be 0 (no limit) or more")
 	}

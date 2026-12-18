@@ -10,6 +10,12 @@ max_cost_per_review_usd = 1.5
 # contain a secret are never posted in either mode.
 post_mode = "confirm"
 
+# Review actions to switch off for some orgs or repos ("org:NAME" or
+# "repo:OWNER/NAME"). Comment is always allowed; a disabled request-changes
+# verdict posts as a comment instead.
+# disable_request_changes = ["org:myorg"]
+# disable_approve = ["repo:myorg/infra"]
+
 # TUI colors: "auto" (match the terminal background), or one of dark, light,
 # high-contrast, mono, tokyo-night, tokyo-night-storm, tokyo-night-day,
 # catppuccin-mocha, catppuccin-latte, dracula, nord, gruvbox-dark,

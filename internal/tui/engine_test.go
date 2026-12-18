@@ -39,7 +39,10 @@ type fakeEngine struct {
 	blockers              []string // what ApprovalBlockers reports
 	postIDs, blockerIDs   []int64  // review ids passed to PostPending / ApprovalBlockers
 	blockersErr           error
+	disabled              map[string]string // event → why DisabledAction refuses it
 }
+
+func (f *fakeEngine) DisabledAction(_, event string) string { return f.disabled[event] }
 
 func (f *fakeEngine) Approve(_ context.Context, repo string, n int) error {
 	f.approved = append(f.approved, repo)

@@ -106,6 +106,8 @@ Ghost reads `~/.config/ghost/config.toml` (or `$XDG_CONFIG_HOME/ghost/config.tom
 | `max_daily_cost_usd` | `10.0` | Spend cap per local day |
 | `max_cost_per_review_usd` | `1.5` | Cap for a single review (passed to Claude Code) |
 | `post_mode` | `"confirm"` | `"confirm"` (press `P`) or `"auto"` |
+| `disable_request_changes` | `[]` | Orgs/repos where Ghost never requests changes; see [Review actions](#review-actions) |
+| `disable_approve` | `[]` | Orgs/repos where Ghost never approves; see [Review actions](#review-actions) |
 | `theme` | `"auto"` | Color theme; see [Themes](#themes) |
 | `default_agent` | `"claude"` | Agent used when a view doesn't name one |
 | `review_footer` | `""` (off) | Text added below each posted review |
@@ -124,6 +126,17 @@ approval_message = "Approved by Ghost: no blocking issues found."
 ```
 
 Each post also ends with a hidden HTML comment that Ghost uses to avoid posting twice; it isn't shown on GitHub.
+
+### Review actions
+
+Some orgs or repos may not want Ghost to approve, or to request changes. List them, and Ghost won't take that action there by any path: posting, auto-approve, or `a`.
+
+```toml
+disable_request_changes = ["org:myorg", "repo:otherorg/api"]
+disable_approve = ["repo:myorg/infra"]
+```
+
+`org:NAME` covers every repo that org or user owns; `repo:OWNER/NAME` covers one repo. Case doesn't matter. Commenting is always allowed: where requesting changes is disabled, a review whose verdict is "request changes" posts as a comment, with Ghost's reason (such as an unresolved blocking thread) kept in the body. The `P` prompt only offers the actions a PR's repo allows.
 
 ### Review label
 

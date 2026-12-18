@@ -28,6 +28,9 @@ func (e *Engine) PostPending(ctx context.Context, repo string, number int, revie
 	default:
 		return "", fmt.Errorf("unknown review type %q", event)
 	}
+	if why := e.DisabledAction(repo, event); why != "" {
+		return "", errors.New(why)
+	}
 	ctx, done, err := e.op(ctx)
 	if err != nil {
 		return "", err
@@ -95,9 +98,20 @@ func (e *Engine) post(ctx context.Context, r *store.Review, event string) (strin
 	r.State = store.Posting
 	switch {
 	case from == store.PostUnknown && r.PostEvent != "":
-		event = r.PostEvent
+		event = r.PostEvent // the first attempt may be on GitHub already
 	case event == "":
 		event = eventFor(r.Verdict)
+		if e.DisabledAction(r.Repo, event) != "" {
+			event = github.EventComment
+		}
+	}
+	// downgraded says why a request-changes verdict posts as a comment: the
+	// repo disables requesting changes. It holds however the comment was
+	// chosen (the verdict, the P prompt, or a retry of either), so Ghost's
+	// reason for requesting changes is never dropped.
+	downgraded := ""
+	if event == github.EventComment && eventFor(r.Verdict) == github.EventRequestChanges {
+		downgraded = e.DisabledAction(r.Repo, github.EventRequestChanges)
 	}
 	r.PostEvent = event
 	e.save(r)
@@ -141,7 +155,9 @@ func (e *Engine) post(ctx context.Context, r *store.Review, event string) (strin
 		return "", fmt.Errorf("review_footer: %w", err)
 	}
 	body := r.Summary
-	if event == github.EventRequestChanges && r.VerdictNote != "" {
+	// Ghost's reason for requesting changes stays with the verdict, even
+	// when it posts as a comment because requesting changes is disabled.
+	if (event == github.EventRequestChanges || downgraded != "") && r.VerdictNote != "" {
 		body = strings.TrimRight(body, "\n") + "\n\n" + r.VerdictNote
 	}
 	if footer != "" {
@@ -192,6 +208,9 @@ func (e *Engine) post(ctx context.Context, r *store.Review, event string) (strin
 		} else {
 			msg += " (GitHub rejected their positions)"
 		}
+	}
+	if downgraded != "" {
+		msg += "; posted as a comment: " + downgraded
 	}
 	if res.Downgraded {
 		if approve {

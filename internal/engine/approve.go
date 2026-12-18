@@ -44,6 +44,9 @@ func (e *Engine) decideWith(rules config.AutoApprove, r *store.Review, pr github
 // the rules: a newer review of the PR exists, or Ghost already approved (or
 // may have approved) this commit through another review.
 func (e *Engine) blockedForApproval(r *store.Review) string {
+	if why := e.DisabledAction(r.Repo, github.EventApprove); why != "" {
+		return why
+	}
 	if latest, err := e.d.Store.LatestReview(r.Repo, r.Number); err != nil || latest == nil || latest.ID != r.ID {
 		if latest != nil {
 			return fmt.Sprintf("superseded by review #%d", latest.ID)
@@ -319,6 +322,9 @@ func (e *Engine) ApproveByHand(ctx context.Context, repo string, number int, hea
 		return err
 	}
 	defer done()
+	if why := e.DisabledAction(repo, github.EventApprove); why != "" {
+		return errors.New(why)
+	}
 	d, err := e.d.GetPR(ctx, repo, number)
 	if err != nil {
 		return fmt.Errorf("could not read the PR: %w", err)
