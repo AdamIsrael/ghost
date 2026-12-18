@@ -96,16 +96,22 @@ func (e *Engine) post(ctx context.Context, r *store.Review, event string) (strin
 		return "", errors.New("this review is already being posted")
 	}
 	r.State = store.Posting
-	// downgraded says why a request-changes verdict posts as a comment.
-	downgraded := ""
 	switch {
 	case from == store.PostUnknown && r.PostEvent != "":
 		event = r.PostEvent // the first attempt may be on GitHub already
 	case event == "":
 		event = eventFor(r.Verdict)
-		if downgraded = e.DisabledAction(r.Repo, event); downgraded != "" {
+		if e.DisabledAction(r.Repo, event) != "" {
 			event = github.EventComment
 		}
+	}
+	// downgraded says why a request-changes verdict posts as a comment: the
+	// repo disables requesting changes. It holds however the comment was
+	// chosen (the verdict, the P prompt, or a retry of either), so Ghost's
+	// reason for requesting changes is never dropped.
+	downgraded := ""
+	if event == github.EventComment && eventFor(r.Verdict) == github.EventRequestChanges {
+		downgraded = e.DisabledAction(r.Repo, github.EventRequestChanges)
 	}
 	r.PostEvent = event
 	e.save(r)
