@@ -38,6 +38,11 @@ type Config struct {
 	ApprovalMessage      string   `toml:"approval_message"`
 	ReviewLabel          string   `toml:"review_label"`
 	MaxPRsPerView        int      `toml:"max_prs_per_view"`
+
+	// DisableApprove and DisableRequestChanges switch those review actions
+	// off for some orgs and repos; see ActionRules. Comment is always allowed.
+	DisableApprove        ActionRules `toml:"disable_approve"`
+	DisableRequestChanges ActionRules `toml:"disable_request_changes"`
 	// LogFile moves the log: nil = paths.LogFile(), "" = no log.
 	LogFile      *string          `toml:"log_file"`
 	DefaultAgent string           `toml:"default_agent"`
