@@ -59,6 +59,8 @@ type Engine interface {
 	Changes() <-chan struct{}
 	Approve(ctx context.Context, repo string, number int) error
 	ApproveByHand(ctx context.Context, repo string, number int, headSHA string) error
+	// DisabledAction says why event may not be used on repo's PRs ("" = it may).
+	DisabledAction(repo, event string) string
 }
 
 // pane is the part of the screen the arrow keys act on.
@@ -502,7 +504,16 @@ func (m Model) handleKey(k string) (tea.Model, tea.Cmd) {
 		// whose result is unknown, or nothing to post) goes straight to the
 		// engine, which retries with the first attempt's type or says why not.
 		if l := m.opts.Engine.PRState(pr.Repo, pr.Number).Latest; l != nil && l.State == store.Ready {
-			m.confirmPost = &postChoice{pr: *pr, reviewID: l.ID, def: defaultEvent(l.Verdict)}
+			c := &postChoice{pr: *pr, reviewID: l.ID, def: defaultEvent(l.Verdict), disabled: map[string]string{}}
+			for _, ev := range []string{github.EventRequestChanges, github.EventApprove} {
+				if why := m.opts.Engine.DisabledAction(pr.Repo, ev); why != "" {
+					c.disabled[ev] = why
+				}
+			}
+			if c.disabled[c.def] != "" {
+				c.def = github.EventComment
+			}
+			m.confirmPost = c
 			return m, nil
 		}
 		return m, m.postAs(*pr, 0, "")
@@ -516,6 +527,10 @@ func (m Model) handleKey(k string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		e, repo, n := m.opts.Engine, pr.Repo, pr.Number
+		if why := e.DisabledAction(repo, github.EventApprove); why != "" {
+			m.flash = why
+			return m, nil
+		}
 		if l := e.PRState(repo, n).Latest; l == nil || (l.Approval != store.ApprovalPending && l.Approval != store.ApprovalUnknown) {
 			// No review is waiting for approval: approve by hand, after a y.
 			p := *pr
@@ -630,8 +645,14 @@ func (m Model) statusErr() string {
 		return approvePrompt(*p)
 	}
 	if c := m.confirmPost; c != nil {
-		return fmt.Sprintf("Post %s#%d as: c comment · r request changes · a approve (enter: %s) · esc cancel",
-			c.pr.Repo, c.pr.Number, eventLabel[c.def])
+		choices := "c comment"
+		if c.disabled[github.EventRequestChanges] == "" {
+			choices += " · r request changes"
+		}
+		if c.disabled[github.EventApprove] == "" {
+			choices += " · a approve"
+		}
+		return fmt.Sprintf("Post %s#%d as: %s (enter: %s) · esc cancel", c.pr.Repo, c.pr.Number, choices, eventLabel[c.def])
 	}
 	if a := m.approveAnyway; a != nil {
 		return fmt.Sprintf("⚠ %s — approve %s#%d anyway? y/n", strings.Join(a.reasons, " · "), a.pr.Repo, a.pr.Number)
@@ -852,6 +873,7 @@ type postChoice struct {
 	pr       github.PR
 	reviewID int64 // the review shown; a newer one isn't posted in its place
 	def      string
+	disabled map[string]string // event → why the PR's repo doesn't allow it
 }
 
 // approveAnyway is an approve-on-post waiting for y/n because auto-approve's
@@ -894,6 +916,9 @@ func (m Model) handlePostKey(k string) (tea.Model, tea.Cmd) {
 	switch {
 	case event == "" || m.opts.Engine == nil:
 		return m, nil // esc, or any other key, cancels
+	case c.disabled[event] != "":
+		m.flash = c.disabled[event]
+		return m, nil
 	case event == github.EventApprove:
 		e, p, id := m.opts.Engine, c.pr, c.reviewID
 		m.flash = fmt.Sprintf("checking %s#%d…", p.Repo, p.Number)

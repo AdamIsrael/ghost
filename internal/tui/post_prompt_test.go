@@ -150,3 +150,51 @@ func TestBlockersIgnoredWhileAnotherPromptIsOpen(t *testing.T) {
 		t.Errorf("posted %v", fe.posted)
 	}
 }
+
+const (
+	approveOff        = "approving is disabled for org:o (disable_approve)"
+	requestChangesOff = "requesting changes is disabled for org:o (disable_request_changes)"
+)
+
+func TestPostPromptHidesDisabledActions(t *testing.T) {
+	fe := readyEngine("request_changes")
+	fe.disabled = map[string]string{"REQUEST_CHANGES": requestChangesOff}
+	m := press(withEngine(t, fe), "P")
+	want := "Post o/r#1 as: c comment · a approve (enter: comment) · esc cancel"
+	if got := m.(Model).statusErr(); got != want {
+		t.Errorf("prompt = %q, want %q", got, want)
+	}
+	press(m, "enter")
+	if len(fe.postEvents) != 1 || fe.postEvents[0] != "COMMENT" {
+		t.Errorf("enter posted %v, want [COMMENT]", fe.postEvents)
+	}
+}
+
+func TestPostPromptDisabledKeyShowsReason(t *testing.T) {
+	for k, c := range map[string]struct{ event, why string }{
+		"a": {"APPROVE", approveOff},
+		"r": {"REQUEST_CHANGES", requestChangesOff},
+	} {
+		fe := readyEngine("comment")
+		fe.disabled = map[string]string{c.event: c.why}
+		m := press(press(withEngine(t, fe), "P"), k)
+		if len(fe.postEvents) != 0 || len(fe.blockerIDs) != 0 {
+			t.Errorf("%s: posted %v, checked blockers %v; want neither", k, fe.postEvents, fe.blockerIDs)
+		}
+		if f := m.(Model).flash; f != c.why {
+			t.Errorf("%s: flash = %q, want %q", k, f, c.why)
+		}
+	}
+}
+
+func TestApproveKeyRefusedWhenDisabled(t *testing.T) {
+	fe := readyEngine("approve")
+	fe.disabled = map[string]string{"APPROVE": approveOff}
+	m := press(withEngine(t, fe), "a")
+	if m.(Model).confirmApprove != nil || len(fe.approved) != 0 || len(fe.byHand) != 0 {
+		t.Errorf("a should not prompt or approve: confirm %v, approved %v, by hand %v", m.(Model).confirmApprove, fe.approved, fe.byHand)
+	}
+	if f := m.(Model).flash; f != approveOff {
+		t.Errorf("flash = %q, want %q", f, approveOff)
+	}
+}
